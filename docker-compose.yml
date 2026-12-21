@@ -1,0 +1,25 @@
+# Local MySQL for development and integration tests.
+#   docker compose up -d      start
+#   npm run db:up             apply migrations (dbmate)
+#   npm run db:seed           load seed data (once)
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: verification
+      MYSQL_USER: verification
+      MYSQL_PASSWORD: verification
+    command: ["--default-time-zone=+00:00"]
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data: {}

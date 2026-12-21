@@ -1,0 +1,44 @@
+{
+  "name": "verification-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "db:seed": "docker compose exec -T mysql mysql -uverification -pverification verification < db/seed.sql",
+    "db:up": "dbmate --migrations-dir db/migrations --no-dump-schema up",
+    "db:down": "dbmate --migrations-dir db/migrations --no-dump-schema rollback",
+    "db:new": "dbmate --migrations-dir db/migrations new",
+    "check": "npm run typecheck && npm run lint && npm run test"
+  },
+  "dependencies": {
+    "mysql2": "^3.27.0",
+    "next": "^16.5.3",
+    "pino": "^10.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ulid": "^3.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "dbmate": "^2.39.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-check-file": "^3.3.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,75 @@
+# VerificationService
+
+One shared service that checks whether a survey or registration request is genuine, using pluggable providers (Verisoul, Research Defender, …). Callers send one request and get back `VALID` or `INVALID`.
+
+Read these first, in this order:
+1. [docs/README.md](docs/README.md): how the service works, how the code is organised, the plan
+2. [docs/WORK-PLAN.md](docs/WORK-PLAN.md): the phases still to build and when each is finished
+3. [docs/CLASS-ARCHITECTURE.md](docs/CLASS-ARCHITECTURE.md): every class, its contract and its tests
+4. [docs/DB-SCHEMA.md](docs/DB-SCHEMA.md): the 12 tables and why they look like this
+5. [docs/PENDING-DECISIONS.md](docs/PENDING-DECISIONS.md): open decisions, including the browser SDK design (high priority)
+
+## Run it locally
+
+Prerequisites: Node 20+, Docker.
+
+```bash
+npm install
+cp .env.example .env          # dummy provider values are fine until you have sandbox keys
+docker compose up -d          # MySQL 8.4 on localhost:3306
+npm run db:up                 # apply migrations (dbmate)
+npm run db:seed               # providers, today's rules, requesters, default policies
+npm run dev                   # http://localhost:3000
+curl localhost:3000/health
+```
+
+Startup refuses to run if the env is invalid, the DB is unreachable, or an active provider has no adapter. That's deliberate.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run check` | typecheck + lint + unit tests. **Run before every PR.** |
+| `npm test` / `npm run test:watch` | Unit tests (no DB) |
+| `npm run test:integration` | Tests in `tests/integration/` against the docker MySQL |
+| `npm run db:new -- <name>` | New migration file. Never edit a migration that has run anywhere. |
+| `npm run build` / `npm start` | Production build (standalone) / run it |
+
+## Where things are
+
+```
+src/app/api/            HTTP routes only (thin; ≤ ~20 lines each)
+src/server/application/ VerificationService (the pipeline), auth, client config, request schema
+src/server/domain/      Policy, Orchestrator, providers (BaseVerifier + adapters), DecisionEngine + checks
+src/server/repositories/ ConfigRepository, VerificationRepository, MySqlRateLimiter: ALL SQL lives here
+src/server/db/          mysql2 pool + withTransaction
+src/server/clients/     HttpClient (outbound calls to vendors)
+src/server/config/      env.ts: the only reader of process.env
+src/server/logging/     Logger interface + pino implementation
+src/server/shared/      Clock, ids, cache, errors
+src/server/container.ts The only place objects are created and wired
+db/migrations/          Schema (dbmate)        db/seed.sql   Seed data
+```
+
+Lint enforces the architecture rules: nothing in `src/server` imports `next`; only `db/` and `repositories/` may import `mysql2`; domain code may not use the pool; file and folder names are kebab-case.
+
+## What's done and what's open
+
+Build step 1 (skeleton) is done: contracts, wiring, `VerificationService`, `Orchestrator`, `DecisionEngine` (combining rules), `VerifierRegistry`, `FakeVerifier`, routes, error handling, startup checks. `verification-service.test.ts` runs the whole pipeline end to end with fakes.
+
+Everything else is a stub that throws `NotImplementedError` naming its build step; the API returns **501** for those. List them with:
+
+```bash
+grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
+```
+
+The phases still to build, and when each one is finished, are in [docs/WORK-PLAN.md](docs/WORK-PLAN.md).
+
+## Rules of thumb
+
+- A provider adapter **never throws**: failures come back as `ERROR` / `TIMEOUT` / `SKIPPED`, and they never block a respondent (fail-open).
+- The `DecisionEngine` and checks are **pure**: no DB, no clock. Test them exhaustively.
+- SQL uses `?` placeholders only. Never concatenate SQL strings.
+- Never log tokens, API keys or IPs. Never prefix an env var with `NEXT_PUBLIC_`.
+- Only `src/server/config/env.ts` reads `process.env`.
+- File and folder names are **kebab-case** (`score-check.ts`, `verification-service.test.ts`); the class inside stays PascalCase (`ScoreCheck`). Lint enforces this. Windows ignores case in file names, so `Logger.ts` and `logger.ts` would overwrite each other.
