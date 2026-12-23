@@ -5,8 +5,10 @@ Start here. This page explains what the service does, how one request flows thro
 | Document | Read it for |
 |---|---|
 | [WORK-PLAN.md](WORK-PLAN.md) | The phases still to build, and when each one counts as finished |
-| [PENDING-DECISIONS.md](PENDING-DECISIONS.md) | Open decisions. **The browser SDK design (decision 1) will change the browser side and the `/v1/verify` body described below.** |
+| [CLIENT-SDK.md](CLIENT-SDK.md) | **The verification flow** end to end: endpoints, the browser script, keys, spam protection, Azure Front Door / App Service setup, caller integration |
+| [PENDING-DECISIONS.md](PENDING-DECISIONS.md) | Open questions, and recent decisions with their outcome |
 | [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) | Every class: its API, dependencies, rules and tests |
+| [RD-VERISOUL-REFERENCE.md](RD-VERISOUL-REFERENCE.md) | How TPS and MDFLSS use RD and Verisoul today, and where that differs from our design (§9) |
 | [DB-SCHEMA.md](DB-SCHEMA.md) | The 12 tables and why they look the way they do |
 | [../README.md](../README.md) | Running the project locally, scripts |
 
@@ -14,27 +16,31 @@ Start here. This page explains what the service does, how one request flows thro
 
 ## 1. What the service does
 
-Survey and registration sites need to know whether a visitor is a real, unique person. Today each site calls vendors such as Verisoul and Research Defender (RD) on its own, some of it from browser code. This leaked a vendor secret key into the browser.
+Survey sites need to know whether a visitor is a real, unique person. Today TPS and MDFLSS call vendors such as Research Defender (RD) and Verisoul on their own, partly from browser code. This leaked RD's private key into the browser and lets users fake RD's pass/fail.
 
-VerificationService moves that work to one server:
+VerificationService moves that work to one server. The calling app **doesn't need to know which vendors are used**:
 
-1. The **browser** loads the vendor SDKs and gets a token from each one.
-2. The **caller's backend** sends those tokens to `POST /v1/verify` with its API key.
-3. The **service** asks each vendor about its token, applies the business rules, and answers `VALID` or `INVALID`.
+1. The **caller's server** registers a verification with us (the inputs that decide the outcome) and gets a `verificationId`.
+2. The **page** loads our script. The script loads only the vendor SDKs that policy enables, collects their tokens and sends them to `POST /v1/verify`.
+3. **Our server** asks each vendor about its token (server to server), applies the business rules and saves `VALID` or `INVALID`.
+4. The **caller's server** reads the decision with `GET /v1/verifications/:id`.
 
-Vendor secrets stay on the server. Rules and vendor choice are configured in the database per caller and market, so they change without a deploy.
+Vendor secrets stay on our server; the browser never sees an API key or the decision. Rules and vendor choice are configured in the database per caller and market, so they change without a deploy. Full design: [CLIENT-SDK.md](CLIENT-SDK.md).
 
 ```mermaid
 flowchart LR
-    B[Browser<br/>survey page] -- "1. GET /v1/client/config" --> S
-    B -- "2. vendor SDKs give tokens" --> B
-    B -- "3. tokens" --> C[Caller backend<br/>TPSWeb, MDFLSS, ...]
-    C -- "4. POST /v1/verify<br/>Bearer API key" --> S[VerificationService]
-    S -- "5. lookups, in parallel" --> V1[Verisoul API]
-    S --> V2[Research Defender API]
-    S -- "6. save" --> DB[(MySQL)]
-    S -- "7. VALID / INVALID" --> C
+    C[Caller server<br/>TPS, MDFLSS] -- "1. POST /v1/verifications<br/>API key + inputs" --> S[VerificationService<br/>behind Azure Front Door]
+    S -- "verificationId" --> C
+    C -- "2. page + verificationId" --> B[Browser]
+    B -- "3. GET /v1/sdk.js (cached)" --> S
+    B -- "4. vendor SDKs give tokens" --> B
+    B -- "5. POST /v1/verify<br/>verificationId + tokens" --> S
+    S -- "6. lookups, in parallel" --> V[Verisoul, RD APIs]
+    S -- "7. save" --> DB[(MySQL)]
+    C -- "8. GET /v1/verifications/:id<br/>API key" --> S
 ```
+
+> **Status:** this flow was agreed on 2026-12-23. The code still has the earlier single `POST /v1/verify` (called by the caller's server with tokens); Phase 4 of the [work plan](WORK-PLAN.md) changes it. The core pipeline described in §3 is the same in both.
 
 ---
 
@@ -54,37 +60,39 @@ flowchart LR
 
 ---
 
-## 3. One request, step by step
+## 3. One verification, step by step
 
-`POST /v1/verify` with `Authorization: Bearer <api key>`:
+**1. The caller's server** calls `POST /v1/verifications` with `Authorization: Bearer <api key>`:
 
 ```json
 {
-  "market": "US",
-  "platform": "WEB",
-  "projectId": 123, "campaignId": 45, "respondentId": "abc",
-  "dfpScore": 60, "expectedCountry": "US", "geoLock": true,
-  "ip": "203.0.113.7", "userAgent": "Mozilla/5.0 ...", "retryCount": 0,
-  "tokens": { "verisoul": "<session id>", "research_defender": "<token>" }
+  "market": "US", "platform": "WEB",
+  "projectId": 123, "panelistId": 98765, "sampleId": 456, "campaignId": 45, "uniqueId": "abc-123",
+  "dfpScore": 29, "expectedCountry": "US", "geoLock": true
 }
 ```
+We check the key (**401**), validate the body and the market (**400**), save the row as `PENDING` (valid ~15 min) and return `{ verificationId, expiresAt, sdkUrl }`.
+
+**2. The page** includes `<script src="{sdkUrl}">` and calls `UserVerifier.run({ verificationId, onDone })`. The script (cached at Front Door per requester and market) loads the vendor SDKs, collects their tokens and calls `POST /v1/verify { verificationId, tokens }`. It always calls `onDone()` once, even on errors.
+
+**3. Our server**, in `/v1/verify`:
 
 | # | Step | Class | Can fail the request? |
 |---|---|---|---|
-| 1 | Hash the API key, find the requester | `ApiKeyAuthenticator` | Yes: **401** |
-| 2 | Validate the body (unknown fields are rejected) | zod schema in `application/schemas.ts` | Yes: **400** |
-| 3 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. Attach each provider's checks for the requester's flow. Cached 30 s. | `PolicyService` | Unknown market: **400** |
-| 4 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `RateLimiter` | No |
-| 5 | Call the remaining providers **in parallel**. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
-| 6 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
-| 7 | **Final decision: `INVALID` if any ENFORCE provider is `INVALID`**, else `VALID`. | `DecisionEngine` | No |
-| 8 | Save the request, every provider result and the raw vendor responses in one transaction. A save failure is logged; the answer is still returned. | `VerificationRepository` | No |
+| 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Check the page's `Origin`. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409 / 403** (no vendor is called) |
+| 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. Attach each provider's checks for the requester's flow. Cached 30 s. | `PolicyService` | No |
+| 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `RateLimiter` | No |
+| 4 | Call the remaining providers **in parallel**, server to server. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
+| 5 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
+| 6 | **Final decision: `INVALID` if any ENFORCE provider is `INVALID`**, else `VALID`. | `DecisionEngine` | No |
+| 7 | Save the decision, every provider result and the raw vendor responses in one transaction; status `COMPLETED`. Reply `{ status: "COMPLETED" }`, **without the decision**. | `VerificationRepository` | No |
 
-Response (`200`):
+**4. The caller's server** calls `GET /v1/verifications/:id` (API key):
 
 ```json
 {
   "verificationId": "01JF8Z3K7Q2M5N9P4R6S8T0V1W",
+  "status": "COMPLETED",
   "decision": "INVALID",
   "reasons": ["research_defender:SCORE_ABOVE_THRESHOLD"],
   "country": "US",
@@ -99,30 +107,18 @@ Response (`200`):
 }
 ```
 
-Top-level `reasons` contain only ENFORCE providers' reasons. **A vendor failure is never a 5xx.** Only a bad key, a bad body or an unknown market fail the request.
+Top-level `reasons` contain only ENFORCE providers' reasons. A requester can read only its own verifications. **If the status is anything other than `COMPLETED`, or any call fails, the caller treats the respondent as VALID** (fail-open). A vendor failure is never an error response.
 
-`GET /v1/verifications/:id` returns a saved result, and only to the requester that created it.
+### Rules for the first release
 
-### The rules in use today
+Matching today's behaviour exactly ([PENDING-DECISIONS.md](PENDING-DECISIONS.md) decision 7):
 
-These come from `db/seed.sql`:
-
-| Provider | Flow | Checks, in order |
+| Provider | Mode | Checks (SURVEY), in order |
 |---|---|---|
-| Research Defender | SURVEY | DUPLICATE; SCORE at most `dfpScore`; COUNTRY when geo-locked |
-| Verisoul | SURVEY | SCORE at least `min(dfpScore, 75)` |
-| Verisoul | REGISTRATION | VERDICT must be REAL, except a FAKE verdict caused only by `vpn` / `location_spoofing` when the country matches |
+| Research Defender | ENFORCE | DUPLICATE; SCORE at most `dfpScore` (equal passes) |
+| Verisoul | SHADOW | VERDICT: Real passes; Fake passes only if `vpn` **and** `location_spoofing` are both raised, no other signal is, and the country matches |
 
-Default policies (`ZZ`):
-- SURVEY: RD ENFORCE, Verisoul SHADOW.
-- REGISTRATION: Verisoul ENFORCE, RD OFF. Not yet confirmed by the business.
-
-### The browser side
-
-`GET /v1/client/config?requester=TPSWEB&market=US` tells `verification.js` which vendor SDKs to load. It:
-- checks the `Origin` header against the requester's allowed origins;
-- leaves out OFF providers and providers over their rate limit;
-- never uses up rate-limit quota.
+Geo lock stays in TPS and MDFL (we return `country`). Registration is out of scope. `db/seed.sql` still has the earlier rules (Verisoul SCORE, an RD COUNTRY check, registration requesters) until task 4c changes it.
 
 ---
 
@@ -171,7 +167,7 @@ tests/                    API and integration tests (unit tests sit next to thei
 
 ### Adding a provider
 
-1. Create `src/server/domain/providers/<code>/` with the adapter (`callApi`, `mapResponse`, `clientAssets`), `types.ts`, fixtures and a test.
+1. Create `src/server/domain/providers/<code>/` with the adapter (`callApi`, `mapResponse`), its browser loader (`browser-loader.ts`: how to load the vendor SDK and get a token), `types.ts`, fixtures and a test.
 2. Add its env vars to `config/env.ts` and `.env.example`.
 3. Register it in `container.ts` (one line).
 4. SQL: a `providers` row, its `provider_checks` rows, optionally `provider_rate_limits`, and `policies` rows in **SHADOW** mode.
@@ -198,20 +194,20 @@ Full details in [DB-SCHEMA.md](DB-SCHEMA.md).
 
 ## 6. The plan
 
-The base setup is done. It is a working pipeline with fakes. Everything left is a stub that throws `NotImplementedError` naming its step, and the API returns **501** for those. Details and finish criteria for each phase are in [WORK-PLAN.md](WORK-PLAN.md).
+The base setup is done. It is a working pipeline with fakes. Everything left is a stub that throws `NotImplementedError` naming its task (2a, 2b, …), and the API returns **501** for those. Phases and tasks share one numbering; details and finish criteria are in [WORK-PLAN.md](WORK-PLAN.md).
 
-| Phase | What | Status |
-|---|---|---|
-| 0 | Base setup: contracts, wiring, pipeline, routes, schema | Done |
-| 1 | Core logic: checks (1A), safe vendor calls (1B), config/policy/auth (1C), built in parallel | Next |
-| 2 | Verisoul and RD adapters, rate limiter, result storage | Needs sandbox access |
-| 3 | Browser config endpoint and `verification.js` | |
-| 4 | End-to-end tests, ops scripts, container, staging | |
-| 5 | Rollout: callers in SHADOW, compare, then ENFORCE; rotate the RD key | |
+| Phase | What | Tasks | Status |
+|---|---|---|---|
+| 1 | Skeleton: types, wiring, pipeline with fakes, routes, database | 1 | Done |
+| 2 | Core logic that needs no vendor | 2a checks · 2b calling a vendor safely · 2c config, policy, auth | Next |
+| 3 | Real vendors and storage | 3a Verisoul · 3b RD · 3c rate limiter, storage | Needs sandbox access |
+| 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | Designed, waiting for review |
+| 5 | Live on Azure, tested end to end | 5a Azure setup · 5b end-to-end tests · 5c ops scripts, runbook | |
+| 6 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 6 | |
 
 ### Picking up a piece of work
 
-1. Find your step's stubs: `grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts`.
+1. Find your task's stubs: `grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts`.
 2. Read that class's section in [CLASS-ARCHITECTURE.md §4](CLASS-ARCHITECTURE.md). It lists the API, the rules and what to test.
 3. Turn the matching `it.todo` tests into real tests, then implement until they pass.
 4. Run `npm run check` (typecheck, lint, tests) before opening a PR.

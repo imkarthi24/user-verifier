@@ -3,6 +3,8 @@
 Status: **draft for review**. Based on: Detailed Design §3 (class diagram), plus [DB-SCHEMA.md](DB-SCHEMA.md) v1.0.
 Language: TypeScript (strict). Runtime: Next.js App Router, Node runtime, long-running process (not serverless).
 
+> **The verification flow changed on 2026-12-23** ([CLIENT-SDK.md](CLIENT-SDK.md)): the caller's server creates a verification, our browser script calls `/v1/verify`, and the caller's server reads the result. Sections 1–9 still describe the **code as it is today**. The class-by-class changes are in **[§10](#10-planned-changes-for-the-new-verification-flow)** and are made when coding resumes. The core pipeline (policy → gates → orchestrator → decision engine → save) does not change.
+
 ---
 
 ## 1. Layers
@@ -114,7 +116,7 @@ classDiagram
 
 ## 3. Shared types (`src/server/domain/types.ts`)
 
-These are the contracts every class codes against. This file was written first (build step 1); change it only through review, since every class depends on it.
+These are the contracts every class codes against. This file was written first (task 1); change it only through review, since every class depends on it.
 
 ```ts
 export type Flow = 'SURVEY' | 'REGISTRATION';
@@ -593,25 +595,108 @@ Unit tests sit next to the file they test. Integration tests (real MySQL) live i
 
 ## 8. Build order
 
-The phases, what each one delivers and when it counts as finished are in [WORK-PLAN.md](WORK-PLAN.md). The step labels below are the ones in each stub's `NotImplementedError`.
+Phases and tasks use one numbering, the same as the task labels in each stub's `NotImplementedError`. What each task delivers and when it is done: [WORK-PLAN.md](WORK-PLAN.md).
 
-| Step | Piece | Phase | Depends on |
-|---|---|---|---|
-| 1 | `types.ts`, `Verifier`, `Check`, `RateLimiter` interfaces, `errors.ts`, `container.ts`, `FakeVerifier`, route + `VerificationService` wired end to end | 0 (done) | — |
-| 2a | The 4 checks + table-driven tests of the real rules (the `DecisionEngine` combining logic was done in step 1) | 1A | 1 |
-| 2b | `BaseVerifier` + `CircuitBreaker` + `HttpClient` + tests | 1B | 1 |
-| 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator` | 1C | 1 |
-| 3a | `VerisoulVerifier` | 2A | 2b + sandbox fixtures |
-| 3b | `ResearchDefenderVerifier` | 2B | 2b + sandbox fixtures |
-| 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests | 2C | 2c |
-| 4 | `ClientConfigService` + route, `verification.js` | 3 | 2c, 3c |
+| Task | Piece | Depends on |
+|---|---|---|
+| 1 | `types.ts`, `Verifier`, `Check`, `RateLimiter` interfaces, `errors.ts`, `container.ts`, `FakeVerifier`, route + `VerificationService` wired end to end (**done**) | — |
+| 2a | The 4 checks + table-driven tests of the real rules (the `DecisionEngine` combining logic was done in task 1) | 1 |
+| 2b | `BaseVerifier` + `CircuitBreaker` + `HttpClient` + tests | 1 |
+| 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator` | 1 |
+| 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
+| 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
+| 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests | 2c |
+| 4a | New flow server side: create / verify / sdk.js endpoints, `SdkScriptService` (§10; replaces `ClientConfigService`) | Phase 3 |
+| 4b | Browser runtime (`UserVerifier.run`) and a test page | Phase 3 |
+| 4c | Env var renames and seed changes for the first release | Phase 3 |
 
-Pieces 2a, 2b and 2c can run fully in parallel because they only meet through the types written in step 1.
+Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the same time: they touch different files and only meet through the types written in task 1. Stubs still label `ClientConfigService` as `'4'`; it is removed in 4a.
 
 ---
 
 ## 9. Open points
 
-1. **Caller behaviour on a non-200** (401, 400, 500, timeout): is it the caller's job to treat that as VALID (fail-open)? This needs to be agreed with the caller teams, and it goes in the API contract.
-2. **Unknown market → 400** (as here), or quietly use ZZ? The 400 keeps the data clean, but it relies on point 1 to avoid blocking users.
+Tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md). Points specific to this document:
+
+1. **Callers treat anything other than `COMPLETED` as VALID** (fail-open). Assumed by the new flow; to be agreed with the caller teams (pending decision 2).
+2. **Unknown market → 400** from `POST /v1/verifications`, or quietly use ZZ (pending decision 3).
 3. **`providers.on_error`** is honoured by the engine as designed. INVALID is allowed by the schema but should not be used (see the earlier discussion).
+
+---
+
+## 10. Planned changes for the new verification flow
+
+Agreed 2026-12-23; not yet coded. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §8](DB-SCHEMA.md#8-planned-changes-agreed-2026-12-23-not-yet-migrated).
+
+### 10.1 Routes
+
+| Route file | Endpoint | Auth | Calls |
+|---|---|---|---|
+| `v1/verifications/route.ts` (new) | `POST /v1/verifications` | API key | `verificationService.create(requester, input)` → `201` |
+| `v1/verify/route.ts` (changed) | `POST /v1/verify` (+ `OPTIONS`) | One-use `verificationId`; CORS origin check | `verificationService.complete(request, client)` → `200` |
+| `v1/verifications/[id]/route.ts` (unchanged) | `GET /v1/verifications/:id` | API key | `verificationService.getById(...)`, now with `status` |
+| `v1/sdk/route.ts` (new; `next.config` rewrites `/v1/sdk.js` to it) | `GET /v1/sdk.js` | Public | `sdkScriptService.getScript(requester, market)` → JavaScript |
+| `v1/client/config/route.ts` | **Removed** | | |
+
+The visitor's IP is read from `X-Azure-ClientIP` by a small helper in `application/http.ts`, trusted only because App Service accepts traffic from our Front Door alone.
+
+### 10.2 Application layer
+
+**`VerificationService`** splits into creation and completion. The pipeline itself moves into `complete()` unchanged.
+```ts
+create(requester: Requester, input: VerificationInput): Promise<{ verificationId: string; expiresAt: string; sdkUrl: string }>
+complete(req: VerifyRequest, client: { ip?: string; userAgent?: string; origin: string | null }): Promise<void>
+getById(publicId: string, requester: Requester): Promise<VerificationRecord | null>   // + status
+```
+- `create`: validate the market (`UnknownMarketError` → 400), insert the row as PENDING with `expires_at`, build `sdkUrl`.
+- `complete`: `repo.claim(publicId)` (PENDING → PROCESSING, once only; `NotFoundError` 404 / `ConflictError` 409), check `origin` against the requester's `allowedOrigins` (`ForbiddenError` 403), then the existing steps: policy → token / rate-limit gates → orchestrator → engine → `repo.complete(...)`. A save failure is still logged, not thrown.
+
+**`SdkScriptService`** replaces `ClientConfigService`:
+```ts
+constructor(deps: { configRepo, policy, rateLimiter, registry, clock, log })
+getScript(requesterCode: string, market: string): Promise<{ source: string; etag: string }>
+```
+- Policy for requester + market; drop OFF and over-limit providers (`rateLimiter.isOver`, read-only); runtime + `registry.get(code).browserLoader()` for each remaining provider.
+- In-memory cache per requester + market (30 s), one rebuild at a time, last good copy kept on errors. Unknown requester / market → a runtime with no providers (never a broken script).
+
+### 10.3 Types (`domain/types.ts`, `application/schemas.ts`)
+
+| Type | Change |
+|---|---|
+| `VerificationInput` (body of `POST /v1/verifications`) | **Add** `panelistId`, `sampleId`, `uniqueId`. **Remove** `tokens`, `ip`, `userAgent`, `retryCount` (they now arrive with `/v1/verify`). |
+| `VerifyRequest` (new; body of `POST /v1/verify`) | `{ verificationId: string; tokens: Record<string, Record<string, string>>; clientRetryCount: number }`. Strict; ~8 KB limit. |
+| `VerifyContext` | `token?: string` → `clientData?: Record<string, string>` (e.g. `{ sessionId }` or `{ token, pass }`). **Add** `panelistId`, `sampleId`, `uniqueId`. |
+| `NormalizedResult.verdict` | `'REAL' \| 'FAKE' \| 'OTHER'`; `undefined` = empty decision (check skipped). |
+| `VerificationRecord` | **Add** `status` (`PENDING` / `PROCESSING` / `COMPLETED` / `EXPIRED`) and `completedAt`; decision fields optional until COMPLETED. |
+| `ClientAsset`, `ClientConfig` | **Removed** |
+
+### 10.4 Domain layer
+
+- **`Verifier`**: `clientAssets()` becomes `browserLoader(): { source: string; config: Record<string, unknown> }`. `source` is the provider's plain-JS loader (`providers/<code>/browser-loader.ts`); `config` holds **public** values only (Verisoul project ID and SDK host; RD publishable key and environment). `FakeVerifier` returns a loader that yields a fixed token.
+- **`VerdictCheck`**: params gain `requireAllAllowedFlags` (Fake passes only if every allowed flag is raised and no other flag is, plus the country match). `OTHER` fails; `undefined` is skipped.
+- **Adapters**: Verisoul `callApi` sends `account.id = "{panelistId}-{projectId}"`; RD uses the v3 server-to-server search with the private key and the `token` header (see [CLIENT-SDK.md §6.4](CLIENT-SDK.md#64-what-our-server-does-with-the-tokens)). The RD URL contains the private key: never log it.
+- **Policy, orchestrator, decision engine, rate limiter, circuit breaker**: no change.
+
+### 10.5 Infrastructure
+
+**`VerificationRepository`**:
+```ts
+create(row: NewVerification): Promise<void>                                  // PENDING row
+claim(publicId: string): Promise<ClaimedVerification | 'NOT_FOUND' | 'EXPIRED' | 'ALREADY_USED'>   // single UPDATE … WHERE status = 'PENDING'
+complete(id: string, outcome: VerificationOutcome): Promise<void>            // ONE transaction: row + provider_results + raw responses
+findByPublicId(publicId: string, requesterId: number): Promise<VerificationRecord | null>
+```
+
+**`config/env.ts`**: provider variables renamed as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). Add `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) and `VERIFICATION_TTL_SECONDS` (default 900).
+
+**`shared/errors.ts`**: add `ConflictError` (409).
+
+### 10.6 Effect on the tasks
+
+| Task | Effect |
+|---|---|
+| 2a (checks) | `VerdictCheck` implements `requireAllAllowedFlags` and `OTHER` |
+| 2b, 2c | None |
+| 3a, 3b (adapters) | Use `clientData`; RD uses v3 server-to-server search; each adapter adds its `browser-loader.ts` |
+| 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete`; new migration |
+| 4a, 4b, 4c | New: the endpoints and `SdkScriptService` (4a), the browser runtime (4b), config and seed (4c) |

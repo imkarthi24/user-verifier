@@ -4,10 +4,12 @@ One shared service that checks whether a survey or registration request is genui
 
 Read these first, in this order:
 1. [docs/README.md](docs/README.md): how the service works, how the code is organised, the plan
-2. [docs/WORK-PLAN.md](docs/WORK-PLAN.md): the phases still to build and when each is finished
-3. [docs/CLASS-ARCHITECTURE.md](docs/CLASS-ARCHITECTURE.md): every class, its contract and its tests
-4. [docs/DB-SCHEMA.md](docs/DB-SCHEMA.md): the 12 tables and why they look like this
-5. [docs/PENDING-DECISIONS.md](docs/PENDING-DECISIONS.md): open decisions, including the browser SDK design (high priority)
+2. [docs/CLIENT-SDK.md](docs/CLIENT-SDK.md): the verification flow (caller server → our browser script → result), Azure setup
+3. [docs/WORK-PLAN.md](docs/WORK-PLAN.md): the phases still to build and when each is finished
+4. [docs/CLASS-ARCHITECTURE.md](docs/CLASS-ARCHITECTURE.md): every class, its contract and its tests
+5. [docs/DB-SCHEMA.md](docs/DB-SCHEMA.md): the 12 tables and why they look like this
+6. [docs/PENDING-DECISIONS.md](docs/PENDING-DECISIONS.md): open questions and recent decisions
+7. [docs/RD-VERISOUL-REFERENCE.md](docs/RD-VERISOUL-REFERENCE.md): how TPS and MDFL use the vendors today
 
 ## Run it locally
 
@@ -57,7 +59,7 @@ Lint enforces the architecture rules: nothing in `src/server` imports `next`; on
 
 Build step 1 (skeleton) is done: contracts, wiring, `VerificationService`, `Orchestrator`, `DecisionEngine` (combining rules), `VerifierRegistry`, `FakeVerifier`, routes, error handling, startup checks. `verification-service.test.ts` runs the whole pipeline end to end with fakes.
 
-Everything else is a stub that throws `NotImplementedError` naming its build step; the API returns **501** for those. List them with:
+Everything else is a stub that throws `NotImplementedError` naming its task (2a, 2b, … as in [docs/WORK-PLAN.md](docs/WORK-PLAN.md)); the API returns **501** for those. List them with:
 
 ```bash
 grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts

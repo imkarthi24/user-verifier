@@ -1,228 +1,276 @@
 # VerificationService: Work Plan
 
-What is left to build after the base setup, in phases. Each phase says what it delivers, which files change, and how we know it's finished.
+What has been built, what is left, and in what order.
 
-- How the service works: [README.md](README.md)
-- Class contracts: [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md)
-- Tables: [DB-SCHEMA.md](DB-SCHEMA.md)
-- Open decisions: [PENDING-DECISIONS.md](PENDING-DECISIONS.md)
+## How to read this plan
 
-> **Phase 3 is on hold** until [pending decision 1](PENDING-DECISIONS.md#1-browser-sdk-delivery-and-spam-protection) (browser SDK delivery and spam protection) is made. It will replace `/v1/client/config` with a server-generated `/v1/sdk.js` and change the `/v1/verify` body.
+- The work is split into **6 phases**, done in order.
+- Each phase has one or more **tasks**, labelled with the phase number and a letter: **2a, 2b, 2c**, and so on.
+- **Tasks in the same phase can be built at the same time** by different people. They touch different files.
+- **The same labels are used in the code.** Every unfinished method throws `NotImplementedError('<what>', '<task>')`, for example `NotImplementedError('CircuitBreaker.canCall', '2b')`. To list everything still open:
+  ```bash
+  grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
+  ```
+- Each task says **what to build**, **which files**, and **when it is done**.
 
-**Step labels.** Every unfinished method throws `NotImplementedError('<Class.method>', '<step>')`. The step label (`2a`, `2b`, …) is the one used in the tables below. To list what is still open:
+Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-```bash
-grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
-```
+> **Where we are (2026-12-23):** Phase 1 is done. Phase 2 is next. **Coding is paused** until the updated docs are reviewed: the verification flow was redesigned ([CLIENT-SDK.md](CLIENT-SDK.md)), which mainly affects Phase 4.
 
 ---
 
-## Overview
+## At a glance
+
+| Phase | What it delivers | Tasks | Needs first | Status | Rough size |
+|---|---|---|---|---|---|
+| **1** | Skeleton: types, wiring, pipeline with fake providers, routes, database | 1 | — | **Done** | — |
+| **2** | Core logic that needs no vendor | 2a Checks · 2b Calling a vendor safely · 2c Config, policy and auth | Phase 1 | **Next** | 3 days |
+| **3** | Real vendors and real storage | 3a Verisoul adapter · 3b RD adapter · 3c Rate limiter and storage | 2b (for 3a, 3b), 2c (for 3c), sandbox access | | 2–3 days |
+| **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | Designed | 2–3 days |
+| **5** | Live on Azure, tested end to end | 5a Azure setup · 5b End-to-end tests · 5c Ops scripts and runbook | Phase 4 | | 2 days |
+| **6** | Callers switched over | 6 Rollout | Phase 5 | | after staging |
+
+Work that depends on other people (vendor sandboxes, caller teams, Azure) is listed in [Outside the code](#outside-the-code-start-now). **Start it now**: it blocks Phases 3, 5 and 6.
 
 ```mermaid
 flowchart LR
-    P0[Phase 0<br/>Base setup<br/><b>done</b>] --> P1A[1A Checks]
-    P0 --> P1B[1B BaseVerifier,<br/>CircuitBreaker, HttpClient]
-    P0 --> P1C[1C Config reads,<br/>policy, auth]
-    P1B --> P2A[2A Verisoul adapter]
-    P1B --> P2B[2B RD adapter]
-    P1C --> P2C[2C Rate limiter,<br/>result storage]
-    P1A --> P4
-    P2A --> P4[Phase 4<br/>Integration and hardening]
-    P2B --> P4
-    P2C --> P3[Phase 3<br/>Browser config + loader]
-    P3 --> P4
-    P4 --> P5[Phase 5<br/>Rollout: SHADOW → ENFORCE]
-    T[Track T: sandbox access,<br/>caller contract, open decisions] -.-> P2A
-    T -.-> P2B
-    T -.-> P5
+    P1[Phase 1<br/>Skeleton<br/><b>done</b>] --> P2a[2a Checks]
+    P1 --> P2b[2b Calling a<br/>vendor safely]
+    P1 --> P2c[2c Config,<br/>policy, auth]
+    P2b --> P3a[3a Verisoul]
+    P2b --> P3b[3b RD]
+    P2c --> P3c[3c Rate limiter,<br/>storage]
+    P2a --> P4[Phase 4<br/>New flow]
+    P3a --> P4
+    P3b --> P4
+    P3c --> P4
+    P4 --> P5[Phase 5<br/>Azure + end-to-end]
+    P5 --> P6[Phase 6<br/>Rollout]
+    O[Outside the code:<br/>sandboxes, callers, Azure] -.-> P3a
+    O -.-> P3b
+    O -.-> P5
+    O -.-> P6
 ```
-
-| Phase | Delivers | Steps | Can run in parallel with | Rough size |
-|---|---|---|---|---|
-| 0 | Skeleton: contracts, wiring, pipeline, routes | 1 | — | done |
-| 1 | Core logic that needs no vendor | 2a, 2b, 2c | 1A, 1B and 1C with each other | 3 days |
-| 2 | Real providers and real storage | 3a, 3b, 3c | 2A, 2B and 2C with each other | 2–3 days |
-| 3 | Browser config endpoint and `verification.js` | 4 | Phase 2A / 2B | 1–2 days |
-| 4 | End-to-end tests, ops scripts, deployable container | — | — | 2 days |
-| 5 | Callers switched over, SHADOW first | — | — | after staging |
-| T | Things outside the code that block later phases | — | everything; **start on day 1** | ongoing |
-
-Phases 1A, 1B and 1C touch different files and only meet through `src/server/domain/types.ts`, so they can be built at the same time without merge conflicts.
 
 ---
 
-## Phase 0: Base setup (done)
+## Phase 1: Skeleton (done)
+
+**Goal:** the whole request pipeline exists and runs end to end with fake providers, so the other phases only fill in pieces.
 
 What's in place:
 - Shared types (`domain/types.ts`), interfaces (`Verifier`, `Check`, `RateLimiter`, `Logger`), errors and their HTTP codes.
-- `VerificationService` runs the whole pipeline; `Orchestrator`, `DecisionEngine` (combining rules), `VerifierRegistry`, `FakeVerifier` are implemented.
-- Routes: `POST /v1/verify`, `GET /v1/verifications/:id`, `GET /v1/client/config`, `GET /health`.
-- `container.ts` wiring, startup checks (`instrumentation.ts`), env validation, mysql2 pool, pino logger.
-- DB migration and seed, lint rules for the layer boundaries and file naming.
-- `verification-service.test.ts` runs the pipeline end to end with fakes.
+- `VerificationService` runs the pipeline; `Orchestrator`, `DecisionEngine` (combining rules), `VerifierRegistry`, `FakeVerifier` are implemented.
+- Routes (earlier flow): `POST /v1/verify`, `GET /v1/verifications/:id`, `GET /v1/client/config`, `GET /health`. Phase 4 changes them.
+- `container.ts` wiring, startup checks, env validation, mysql2 pool, pino logger, lint rules.
+- Database: the migration and seed run against MySQL 8.4 in Docker (`docker compose up -d`, `npm run db:up`, `npm run db:seed`); the app starts against it and `/health` returns 200.
 
-`npm run check` passes: 35 tests pass and 48 are `it.todo`, waiting for the phases below.
+`npm run check` passes; the remaining tests are `it.todo`, waiting for the tasks below.
 
 ---
 
-## Phase 1: Core logic
+## Phase 2: Core logic
 
-Goal: everything that doesn't need a vendor is implemented and unit-tested.
+**Goal:** everything that doesn't need a vendor is built and unit-tested.
+**Needs first:** Phase 1. The three tasks can be built at the same time.
 
-**Local database:** the migration and seed have been run against MySQL 8.4 in Docker and work (`docker compose up -d`, `npm run db:up`, `npm run db:seed`). The app starts against it and `/health` returns 200.
+### 2a: Checks
 
-### 1A: Decision checks (step 2a)
+**Build:**
+- `run()` for `ScoreCheck`, `CountryCheck`, `DuplicateCheck`, `VerdictCheck`. Rules: [CLASS-ARCHITECTURE.md §4.3](CLASS-ARCHITECTURE.md) (the "Check" table).
+- For the first release, `VerdictCheck` also needs the `requireAllAllowedFlags` option and must fail an `OTHER` verdict ([CLASS-ARCHITECTURE.md §10.4](CLASS-ARCHITECTURE.md#104-domain-layer)).
+- Replace the `it.todo` entries with table-driven tests.
 
-| Work | Files |
-|---|---|
-| `run()` for `ScoreCheck`, `CountryCheck`, `DuplicateCheck`, `VerdictCheck` | `src/server/domain/decision/checks/*-check.ts` |
-| Replace the `it.todo` entries with table-driven tests | `checks/checks.test.ts`, `decision/decision-engine.test.ts` |
-
-The rules are in [CLASS-ARCHITECTURE.md §4.3](CLASS-ARCHITECTURE.md) (the "Check" table).
+**Files:** `src/server/domain/decision/checks/*-check.ts`, `checks/checks.test.ts`, `decision/decision-engine.test.ts`
 
 **Done when:**
-- Every rule in Detailed Design §7 has a test, including examples A–D.
+- Every rule has a test, including the Detailed Design's examples A–D and today's Verisoul verdict rule.
 - Each check's skip conditions are tested, not only pass and fail.
-- No check reads the clock, the DB or env: checks are pure functions.
+- No check reads the clock, the database or env: checks are pure functions.
 
-This is the most important test suite in the project. A wrong check either blocks real users or lets fraud through.
+This is the most important test suite in the project: a wrong check either blocks real people or lets fraud through.
 
-### 1B: Calling a vendor safely (step 2b)
+### 2b: Calling a vendor safely
 
-| Work | Files |
-|---|---|
-| `BaseVerifier.verify()`: timeout, retry, mapping, never throws | `src/server/domain/providers/base-verifier.ts` |
-| `CircuitBreaker` (rolling window, open, half-open) | `src/server/domain/providers/circuit-breaker.ts` |
-| `FetchHttpClient` (fetch + AbortSignal + JSON) | `src/server/clients/http-client.ts` |
-| Tests | `base-verifier.test.ts`, `circuit-breaker.test.ts` |
+**Build:**
+- `BaseVerifier.verify()`: timeout, retry, mapping the response, never throws.
+- `CircuitBreaker`: rolling window, open, half-open.
+- `FetchHttpClient`: `fetch` with an abort signal and JSON parsing.
+
+**Files:** `src/server/domain/providers/base-verifier.ts`, `circuit-breaker.ts`, `src/server/clients/http-client.ts`, and their tests
 
 **Done when:**
-- Tests cover success, timeout, a 5xx then success on retry, a 4xx with no retry, `mapResponse` throwing, and an open breaker returning `SKIPPED / CIRCUIT_OPEN`.
+- Tests cover: success; a timeout; a 5xx then success on retry; a 4xx with no retry; `mapResponse` throwing; an open breaker giving `SKIPPED / CIRCUIT_OPEN`.
 - Breaker tests use `FakeClock` and cover every state change.
-- `verify()` can't throw: tested by making `callApi` throw non-Error values too.
+- `verify()` can't throw, even when `callApi` throws something that isn't an `Error`.
 
-### 1C: Config reads, policy and auth (step 2c)
+### 2c: Config, policy and auth
 
-| Work | Files |
-|---|---|
-| The remaining `ConfigRepository` queries | `src/server/repositories/config-repository.ts` |
-| `PolicyService.resolve()`: market beats `ZZ`, flow checks, 30 s cache | `src/server/domain/policy/policy-service.ts` |
-| `ApiKeyAuthenticator.authenticate()`: sha256 lookup, 60 s cache | `src/server/application/api-key-authenticator.ts` |
-| Tests | unit tests for both services; integration tests for the repository in `tests/integration/` |
+**Build:**
+- The remaining `ConfigRepository` queries.
+- `PolicyService.resolve()`: the market's row beats the `ZZ` row; checks for the requester's flow; 30 s cache.
+- `ApiKeyAuthenticator.authenticate()`: SHA-256 lookup, 60 s cache.
+
+**Files:** `src/server/repositories/config-repository.ts`, `src/server/domain/policy/policy-service.ts`, `src/server/application/api-key-authenticator.ts`; integration tests in `tests/integration/`
 
 **Done when:**
-- These policy cases are tested:
-  - a market row overrides the `ZZ` row;
-  - with no market row, the `ZZ` row applies;
-  - an unknown market returns 400;
-  - invalid check params drop that provider;
-  - cache hit and expiry.
-- These auth cases are tested: unknown key, inactive key, expired key, inactive requester, malformed header.
-- Every repository method has an integration test against the docker MySQL.
+- Policy tests: a market row overrides `ZZ`; with no market row, `ZZ` applies; an unknown market gives 400; invalid check params drop that provider; cache hit and expiry.
+- Auth tests: unknown key, inactive key, expired key, inactive requester, malformed header.
+- Every repository method has an integration test against the Docker MySQL.
 
 ---
 
-## Phase 2: Real providers and real storage
+## Phase 3: Real vendors and real storage
 
-Goal: a real request goes to the Verisoul and RD sandboxes, and the result is saved.
+**Goal:** a real request reaches the Verisoul and RD sandboxes, and the result is saved.
+**Needs first:** 2b (for 3a and 3b), 2c (for 3c), and sandbox credentials ([Outside the code](#outside-the-code-start-now)). The three tasks can be built at the same time.
 
-**Needs:** Phase 1B for the adapters, Phase 1C for storage, and sandbox credentials from Track T.
+### 3a: Verisoul adapter · 3b: Research Defender adapter
 
-### 2A: Verisoul adapter (step 3a) and 2B: Research Defender adapter (step 3b)
+**Build, for each vendor:**
+- `callApi` and `mapResponse`. The browser's token data arrives as `ctx.clientData`.
+- `browser-loader.ts`: the vendor's browser code (load the SDK, get a token). See [CLIENT-SDK.md §6.3](CLIENT-SDK.md#63-provider-loaders).
+- `types.ts` with the vendor's request and response types; real sandbox responses saved in `__fixtures__/`.
+- The vendor's env vars in `config/env.ts` and `.env.example` (names in [DB-SCHEMA.md §3.B](DB-SCHEMA.md)).
 
-| Work | Files |
-|---|---|
-| `callApi`, `mapResponse`, `clientAssets` | `src/server/domain/providers/verisoul/`, `.../research-defender/` |
-| Vendor request/response types | `types.ts` in each folder |
-| Real sandbox responses, saved as JSON | `__fixtures__/` in each folder |
-| Env vars for the provider | `config/env.ts`, `.env.example` |
+**Vendor calls** (details in [RD-VERISOUL-REFERENCE.md](RD-VERISOUL-REFERENCE.md)):
+- **Verisoul:** `POST /session/authenticate` with `account.id = "{panelistId}-{projectId}"`.
+- **RD:** the official server-to-server search, v3 `search/{privateKey}`, with the browser's `token` header and `pass` value. **Never log the search URL**: it contains the private key.
 
-The field mapping table is in [CLASS-ARCHITECTURE.md §4.3](CLASS-ARCHITECTURE.md) ("Adapters").
-
-**Done when:**
-- Every fixture maps to the expected `NormalizedResult`.
-- A malformed body makes `mapResponse` throw, so `BaseVerifier` turns it into `ERROR`.
-- No API key appears in `raw.request` or in the logs.
-- Verisoul's score scale (`account_score × 100`?) has been confirmed against real data.
-
-### 2C: Rate limiter and result storage (step 3c)
-
-| Work | Files |
-|---|---|
-| `MySqlRateLimiter.tryConsume()` / `isOver()` | `src/server/repositories/mysql-rate-limiter.ts` |
-| `VerificationRepository.save()` (one transaction) / `findByPublicId()` | `src/server/repositories/verification-repository.ts` |
-| Integration tests | `tests/integration/` |
+**Files:** `src/server/domain/providers/verisoul/`, `src/server/domain/providers/research-defender/`
 
 **Done when:**
-- 100 parallel `tryConsume` calls with a limit of 50 give exactly 50 `true`.
-- A new window resets the count.
-- `save()` writes the request, every provider result and the raw responses, or nothing.
-- `GET /v1/verifications/:id` returns a saved request, and only to the requester that made it.
+- Every fixture maps to the expected `NormalizedResult`; a malformed body makes `mapResponse` throw (which becomes `ERROR`).
+- No API key appears in `raw.request` or in any log line.
+- Confirmed against real data: RD returns `country_code` (needed for geo lock); Verisoul's `decision` values and risk-signal names.
+
+### 3c: Rate limiter and storage
+
+**Build:**
+- `MySqlRateLimiter.tryConsume()` and `isOver()`.
+- A new migration for the `verification_requests` changes ([DB-SCHEMA.md §8](DB-SCHEMA.md)).
+- `VerificationRepository`: `create()`, `claim()`, `complete()` (one transaction) and `findByPublicId()`.
+
+**Files:** `src/server/repositories/mysql-rate-limiter.ts`, `src/server/repositories/verification-repository.ts`, `db/migrations/`, `tests/integration/`
+
+**Done when:**
+- 100 parallel `tryConsume` calls with a limit of 50 give exactly 50 `true`; a new window resets the count.
+- `claim()` succeeds exactly once for a PENDING, unexpired id, even with parallel calls; expired and used ids are refused.
+- `complete()` writes the decision, every provider result and the raw responses, or nothing.
+- A saved verification can be read back, only by the requester that created it.
 
 ---
 
-## Phase 3: Browser config and loader (step 4)
+## Phase 4: The new verification flow
 
-Goal: the survey page learns which vendor SDKs to load, loads them, and sends the tokens to its own backend.
+**Goal:** a caller's server creates a verification, the page runs our script, the script calls `/v1/verify`, and the caller's server reads the decision.
+**Needs first:** Phase 3. Design: [CLIENT-SDK.md](CLIENT-SDK.md); class changes: [CLASS-ARCHITECTURE.md §10](CLASS-ARCHITECTURE.md#10-planned-changes-for-the-new-verification-flow). Tasks 4a and 4b can be built at the same time; 4c is small and goes with either.
 
-| Work | Files |
-|---|---|
-| `ClientConfigService.getConfig()`: origin check, OFF and over-limit providers left out | `src/server/application/client-config-service.ts` |
-| CORS headers for the allowed origin only | `src/app/api/v1/client/config/route.ts` |
-| `verification.js`: fetch the config, load the SDKs, collect tokens (3 tries, 500 ms apart) | `public/verification.js` (plain JS, no bundler) |
+### 4a: Server endpoints
 
-**Done when:**
-- A wrong `Origin` gets 403.
-- An OFF provider and an over-limit provider are not in the response.
-- The config check never uses up rate-limit quota.
-- The loader works on a test page with both SDKs, and with one SDK failing to load.
+**Build:**
+- `POST /v1/verifications` (API key): validate, save as PENDING, return `verificationId`, `expiresAt`, `sdkUrl` → `VerificationService.create()`.
+- `POST /v1/verify` (and `OPTIONS`): claim the id once, check the page's origin, read the visitor's IP from `X-Azure-ClientIP`, run the pipeline, save → `VerificationService.complete()`.
+- `GET /v1/verifications/:id`: add `status` and `completedAt`; report `EXPIRED`.
+- `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService`.
+- Remove `/v1/client/config` and `ClientConfigService`.
+- Request schemas: `VerificationInput` (adds `panelistId`, `sampleId`, `uniqueId`) and `VerifyRequest`.
 
----
-
-## Phase 4: Integration and hardening
-
-Goal: the service is deployable, observable and safe to point a caller at.
-
-| Work | Where |
-|---|---|
-| End-to-end tests against the sandboxes: all three rule sets (RD survey, Verisoul survey, Verisoul registration) | `tests/integration/` |
-| Fail-open tests: provider timeout, provider error, rate limit hit, missing token, open circuit. Each returns VALID and is saved with its reason. | `tests/integration/` |
-| Ops SQL scripts: switch a market's ENFORCE provider, add an API key, change a rate limit | `ops/` (new) |
-| Dockerfile for the standalone build; staging deploy | repo root |
-| Runbook: switch a market, add a key, read the logs, what to do when a vendor is down | `docs/RUNBOOK.md` (new) |
-| Log review: no tokens, API keys or raw IPs in any log line | — |
+**Files:** `src/app/api/v1/verifications/route.ts`, `src/app/api/v1/verify/route.ts`, `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/verification-service.ts`, `application/sdk-script-service.ts`, `application/schemas.ts`, `domain/types.ts`
 
 **Done when:**
-- A market switches providers by running one ops script, with no deploy, within 30 s.
-- `/health` is green on staging.
-- Every request on staging has a `verification_requests` row and one `provider_results` row per provider.
+- A verification id works once: a second `/v1/verify` gets 409; an expired or unknown id gets 404, without any vendor call.
+- A wrong `Origin` on `/v1/verify` gets 403.
+- The browser never receives the decision; `GET /v1/verifications/:id` returns it only to the requester that created it.
+- `sdk.js` contains only the providers the policy enables, no secrets, and is valid JavaScript even for an unknown requester or market.
+
+### 4b: Browser script and loaders
+
+**Build:**
+- The browser runtime: `UserVerifier.run({ verificationId, onDone })`; runs the provider loaders in parallel with time limits; posts the tokens to `/v1/verify`; calls `onDone` exactly once.
+- A local test page that acts as a caller: create → page → `onDone` → read the result.
+
+**Files:** `src/server/sdk/` (runtime source), a test page (e.g. `tests/manual/`)
+
+**Done when:**
+- `onDone` fires exactly once on success, when a vendor SDK is blocked, when `/v1/verify` fails, and on timeout (checked on the test page).
+
+### 4c: Config and seed
+
+**Build:**
+- Env var renames ([DB-SCHEMA.md §3.B](DB-SCHEMA.md)), plus `PUBLIC_BASE_URL` and `VERIFICATION_TTL_SECONDS`.
+- Seed changes for the first release ([DB-SCHEMA.md §8](DB-SCHEMA.md)): Verisoul's verdict rule, no RD country check, no registration requesters.
+
+**Files:** `config/env.ts`, `.env.example`, `db/seed.sql`
+
+**Done when:** the app starts with the new variables, and the seeded rules match [CLIENT-SDK.md §9](CLIENT-SDK.md#9-rules-for-the-first-release).
 
 ---
 
-## Phase 5: Rollout
+## Phase 5: Live on Azure, tested end to end
 
-Goal: callers use the service, and the old in-browser vendor logic is gone.
+**Goal:** the service runs on staging in Azure, is tested through the full flow, and is safe to point a caller at.
+**Needs first:** Phase 4, and the Azure items in [Outside the code](#outside-the-code-start-now). The three tasks can be built at the same time.
 
-1. Callers start sending requests and **log the result without acting on it**.
-2. Compare the service's decisions with today's decisions for a few days. Investigate every difference.
-3. Callers act on the result, one requester and market at a time.
-4. A new provider always starts in **SHADOW** mode and moves to ENFORCE only after its SHADOW results have been compared.
-5. **Rotate the Research Defender private key.** The current key was exposed in browser JavaScript, so the rotation must happen once no browser code uses it.
-6. Remove the old client-side vendor code from the callers.
+### 5a: Azure setup
+
+**Build** ([CLIENT-SDK.md §7](CLIENT-SDK.md#7-hosting-azure-front-door--azure-app-service)):
+- **App Service:** deploy the standalone build; at least 2 instances; Always On; health check on `/health`; ARR affinity off; provider secrets in app settings or Key Vault; **accept traffic only from our Front Door** (service tag + `X-Azure-FDID` check).
+- **Front Door:** `/v1/sdk.js` cached on `requester` + `market` only; everything else not cached; WAF rate limits on `/v1/verify` and `/v1/sdk.js`; optional IP allow-list for the server-to-server endpoints.
+- **MySQL** for staging and production (e.g. Azure Database for MySQL).
+
+**Done when:** `/health` is green on staging, and requests that don't come through our Front Door are refused.
+
+### 5b: End-to-end tests
+
+**Build:**
+- Tests through the full flow (create → script → verify → read) against the vendor sandboxes: RD's survey rules (ENFORCE) and Verisoul's verdict rule (SHADOW).
+- Fail-open tests: provider timeout, provider error, rate limit reached, missing token, open circuit. Each must give VALID and be saved with its reason.
+- A log review: no tokens, API keys or raw IPs in any log line.
+
+**Files:** `tests/integration/`
+
+**Done when:** every verification on staging has a `verification_requests` row and one `provider_results` row per provider, and all the tests above pass.
+
+### 5c: Ops scripts and runbook
+
+**Build:**
+- SQL scripts: switch a market's ENFORCE provider; add an API key; change a rate limit.
+- Purge job: raw responses after 90 days; abandoned PENDING rows.
+- Runbook: switch a market, add or rotate a key, read the logs, what to do when a vendor is down.
+
+**Files:** `ops/` (new), `docs/RUNBOOK.md` (new)
+
+**Done when:** a market switches providers by running one script, with no deploy, within 30 s.
 
 ---
 
-## Track T: Outside the code (start on day 1)
+## Phase 6: Rollout
 
-These block later phases and depend on other people, so start them first.
+**Goal:** callers use the service, and the old in-browser vendor code is gone.
+**Needs first:** Phase 5, and the caller items in [Outside the code](#outside-the-code-start-now).
 
-| Item | Blocks |
-|---|---|
-| Sandbox credentials and API docs for Verisoul and RD; save real responses as fixtures | Phase 2A / 2B |
-| Agree the API contract (request, response, error codes) with the caller teams | Phase 5 |
-| Decide: what does a caller do on a non-200 response or a timeout? (Expected: treat it as VALID.) | Phase 5 |
-| Decide: unknown market → 400 (current), or quietly use `ZZ`? | Phase 1C |
-| Confirm the default policies in `db/seed.sql`, marked `CONFIRM` (registration: Verisoul ENFORCE, RD OFF) | Phase 4 |
-| Confirm whether RD supports a server-side lookup with a browser token | Phase 2B |
-| Staging environment: a host for the container and a MySQL 8 database | Phase 4 |
+Steps:
+1. TPS and MDFL integrate the flow ([CLIENT-SDK.md §10](CLIENT-SDK.md#10-integration-checklist-for-a-calling-app)) and **log our decision without acting on it**.
+2. Compare our decisions with today's for a few days. Investigate every difference.
+3. Callers act on our decision, one requester and market at a time.
+4. Remove the old vendor code from the callers.
+5. **Rotate the Research Defender keys** once no browser code uses them (they were exposed in browser JavaScript).
+
+A provider added later always starts in **SHADOW** and moves to ENFORCE only after its results have been compared.
+
+---
+
+## Outside the code (start now)
+
+These depend on other people and block later phases, so start them first. The open questions themselves are tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md).
+
+| Item | Who | Needed by |
+|---|---|---|
+| Sandbox credentials for Verisoul and RD; save real responses as fixtures | Vendors | 3a, 3b |
+| RD: does the v3 search return `country_code`? How long is a token valid? | RD | 3b |
+| Verisoul: billing basis and session lifetime | Verisoul | 3a |
+| App Service plan, Front Door tier (Premium for WAF bot rules), MySQL | Azure / ops | 5a |
+| Callers' page origins and server outbound IPs | TPS / MDFL teams | 5a |
+| Agree the integration: one server call before the page, fail-open on anything but `COMPLETED` (decisions 2 and 6) | TPS / MDFL teams | Phase 6 |
+| Old reporting tables: keep them filled, or move reports (decision 8) | Report owners | Phase 6 |

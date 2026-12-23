@@ -15,3 +15,6 @@ next-env.d.ts
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# Source documents that contain vendor keys: never commit
+docs/archive/*.docx

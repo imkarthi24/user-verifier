@@ -1,6 +1,6 @@
 # VerificationService: Database Schema
 
-Status: **Final, v1.0** (2026-12-22). Engine: MySQL 8.0.16+, InnoDB, `utf8mb4`.
+Status: **Final, v1.0** (2026-12-22). **Planned changes for the new verification flow are listed in §8** (agreed 2026-12-23, not yet migrated). Engine: MySQL 8.0.16+, InnoDB, `utf8mb4`.
 Based on: the 13-table ER diagram, plus the Detailed Design §7 and §10.
 DDL: [`db/migrations/20261222000000_init.sql`](../db/migrations/20261222000000_init.sql) (dbmate). Seed data: [`db/seed.sql`](../db/seed.sql). **If this doc and the migrations disagree, the migrations win.** Fix the doc in the same PR. Schema changes are new migration files; never edit a migration that has run anywhere.
 
@@ -47,7 +47,7 @@ All master/config tables also have `created_by` / `updated_by` → `users.id`. T
 | `Policy.is_active` + `is_decision_maker` | `policies.mode` ENUM(ENFORCE, SHADOW, OFF) | One column, so invalid combinations are impossible. |
 | `Policy.on_threshold_reach_action` | Removed | It overlapped with `provider_rate_limits.on_limit_action`. |
 | `Policy.execution_priority` | Removed | Providers are called in parallel, so order has no effect. |
-| `js_assets` | **Removed.** Declared in each adapter's code (`clientAssets()`) | The asset list is static per provider and changes only with the adapter code. See §3.B. |
+| `js_assets` | **Removed.** Each provider's browser loader lives in code next to its adapter; `/v1/sdk.js` combines them | Loader code and script URLs change only with the adapter code. See §3.B. |
 | `request` (joined "via code") | `verification_requests` (joins by FK) | Adds every Decision Engine input: flow, DFP score, expected country, geo-lock, IP, platform. Exposes `public_id`, not the auto-increment id. |
 | `response` | Merged into `verification_requests` | There is exactly one final answer per request, so the separate table only added a join. |
 | `Provider_result_log` | `provider_results` + `provider_raw_responses` | Adds mode, skip reason, normalized fields and per-check results. Raw JSON moves to its own table so it can be purged. |
@@ -132,7 +132,7 @@ A calling system. **One requester = one flow**: TPSWEB and MDFLSS are SURVEY; TP
 | name | VARCHAR(100) | N | |
 | description | TEXT | Y | |
 | flow | ENUM('SURVEY','REGISTRATION') | N | Selects which `provider_checks` rows apply |
-| allowed_origins | JSON | Y | CORS for `/client/config`, e.g. `["https://survey.example.com"]` |
+| allowed_origins | JSON | Y | Page origins allowed to call `POST /v1/verify` from the browser (CORS), e.g. `["https://survey.example.com"]` |
 | is_active | BOOLEAN | N | default TRUE. FALSE = all its keys are rejected |
 | audit columns | | | |
 
@@ -169,21 +169,20 @@ Why env vars: none of these values needs to change without a deploy. Each deploy
 
 | Variable | Secret? | Example | Used for |
 |---|---|---|---|
-| `VERISOUL_API_URL` | No | `https://api.sandbox.verisoul.ai` | Server-side API calls |
-| `VERISOUL_API_KEY` | **Yes** | `sk_...` | Server-side API calls |
-| `VERISOUL_PUBLIC_KEY` | No | `pk_...` | Browser SDK, returned by `/client/config` |
-| `VERISOUL_PROJECT_ID` | No | `abc123` | Browser SDK init + API calls |
-| `VERISOUL_ENV` | No | `sandbox` \| `prod` | Selects the SDK build / endpoint |
-| `RESEARCH_DEFENDER_API_URL` | No | `https://...` | Server-side search API |
-| `RESEARCH_DEFENDER_API_KEY` | **Yes** | `...` | Server-side search API (**was in browser JS; rotate it**) |
-| `RESEARCH_DEFENDER_PUBLIC_KEY` | No | `...` | Browser token generation |
+| `VERISOUL_API_URL` | No | `https://api.sandbox.verisoul.ai` (prod: `https://api.prod.verisoul.ai`) | Server-side `session/authenticate` |
+| `VERISOUL_API_KEY` | **Yes** | `...` | Server-side API calls (`x-api-key` header) |
+| `VERISOUL_PROJECT_ID` | No | `00000000-0000-...` | Browser SDK (`verisoul-project-id` attribute), put into `/v1/sdk.js` |
+| `VERISOUL_SDK_HOST` | No | `js.verisoul.ai/sandbox` | Browser SDK script host (`https://{host}/bundle.js`) |
+| `RESEARCH_DEFENDER_ENV` | No | `staging` \| `prod` | Selects `https://{env}.rtymgt.com` for both the browser script and the server search |
+| `RESEARCH_DEFENDER_PUBLISHABLE_KEY` | No | `...` | Browser: `init()` and `get_token`, put into `/v1/sdk.js` |
+| `RESEARCH_DEFENDER_PRIVATE_KEY` | **Yes** | `...` | Server-side v3 search (in the URL path: **never log that URL**). The current key was exposed in browser JS: **use a rotated key.** |
 
-The exact names per provider are confirmed when each adapter is built, from the vendor's docs.
+This is the **agreed** list (2026-12-23). `config/env.ts` and `.env.example` still use the older names (`VERISOUL_PUBLIC_KEY`, `VERISOUL_ENV`, `RESEARCH_DEFENDER_API_URL`, `_API_KEY`, `_PUBLIC_KEY`) and change when coding resumes.
 
 Rules:
 - **Pattern:** `<PROVIDER_CODE_UPPER>_<SETTING>`, where the provider code matches `providers.code` (`research_defender` → `RESEARCH_DEFENDER_…`).
 - **Validated with zod at startup** in `src/server/config/env.ts`. If a variable is missing or malformed, the app refuses to start. Only that file reads `process.env`; everything else imports the typed config.
-- **Never prefix a provider variable with `NEXT_PUBLIC_`.** Next.js bundles those into browser code. Public keys reach the browser only through `/client/config`.
+- **Never prefix a provider variable with `NEXT_PUBLIC_`.** Next.js bundles those into browser code. Public values reach the browser only through `/v1/sdk.js`.
 - **Commit `.env.example`** with the names and dummy values. Never commit `.env`.
 - **Changing a key means a restart or redeploy.** That's fine for vendor key rotation (a few times a year).
 - An active `providers` row with no adapter or no env config is a **startup error**, not a runtime one.
@@ -225,7 +224,7 @@ INDEX `(provider_id, flow, is_active)`.
 | DUPLICATE | `{}` | Fails if duplicate = true |
 | VERDICT | `{"allowedFlags":["vpn","location_spoofing"],"requireCountryMatch":true}` | Fails on FAKE, unless every raised flag is allowed and the country matches |
 
-**Seed: today's rules as rows**
+**Seed: today's rules as rows** (to change for the first release, see §8)
 | provider | flow | check_type | params |
 |---|---|---|---|
 | research_defender | SURVEY | DUPLICATE | `{}` |
@@ -234,32 +233,10 @@ INDEX `(provider_id, flow, is_active)`.
 | verisoul | SURVEY | SCORE | `{"direction":"AT_LEAST","cap":75}` |
 | verisoul | REGISTRATION | VERDICT | `{"allowedFlags":["vpn","location_spoofing"],"requireCountryMatch":true}` |
 
-#### Browser SDK assets: in code, not in a table
-The ER diagram's `js_assets` table has been **removed**. Each adapter declares its browser scripts in code, through `clientAssets()` on the `Verifier` interface. This is the `clientConfig()` method from the Detailed Design.
+#### Browser loaders: in code, not in a table
+The ER diagram's `js_assets` table has been **removed**. Each provider's browser code (how to load its SDK and get a token) is a small loader kept next to its adapter in code, and its public settings come from the provider env vars. `GET /v1/sdk.js` combines the loaders of the providers that policy enables for a requester and market. Full design: [CLIENT-SDK.md §6](CLIENT-SDK.md#6-the-browser-script).
 
-```ts
-class VerisoulVerifier extends BaseVerifier {
-  readonly code = 'verisoul';
-  clientAssets(): ClientAsset[] {
-    const cfg = providerConfig.verisoul;   // typed config from env, loaded at startup
-    return [{ src: `https://js.verisoul.ai/${cfg.env}/bundle.js`, loadOrder: 1, required: true,
-              init: { projectId: cfg.projectId, publicKey: cfg.publicKey } }];
-  }
-}
-```
-
-Why:
-- **Which** SDKs to load is a runtime decision, and it already comes from `policies` (excluding OFF and rate-limited providers).
-- **Keys and environment** already come from the provider env vars (see "Provider connection settings" above).
-- The script URL, load order and `required` flag change only when the adapter code changes. Keeping them in a table would mean a deploy *plus* a manual SQL update that can drift out of sync.
-
-How `/client/config` builds its answer: policy for the market → drop providers that are OFF or over their limit → `adapter.clientAssets()` for each remaining provider.
-
-Hosting:
-- Our own loader, `verification.js`, is a static file in `public/`.
-- Vendor SDKs load from **the vendor's CDN**, because vendors patch them for detection changes. If a version must be pinned for security review, self-host the file in the repo with a Subresource Integrity (SRI) hash.
-
-Bring back a table only if non-developers need to change script URLs without a deploy, or if markets need different SDK builds of the same provider.
+Why not a table: **which** providers to load already comes from `policies`; the loader code and script URLs change only with the adapter code, so a table would mean a deploy *plus* a manual SQL update that can drift out of sync. Vendor SDKs load from the vendor's own host, because vendors patch them for detection changes.
 
 #### `policies`
 **Who runs where.** For each requester, market and provider, the provider runs in ENFORCE, SHADOW or OFF mode.
@@ -316,7 +293,7 @@ A nightly job deletes windows older than 7 days. Windows are aligned to the cloc
 ### D. Transactional
 
 #### `verification_requests`
-One row per `POST /v1/verify`. It holds the inputs **and** the final answer. This merges the ER diagram's `request` and `response` tables.
+One row per verification. It holds the inputs **and** the final answer. (Planned: the row is created by `POST /v1/verifications` and completed by `POST /v1/verify`; see §8.) This merges the ER diagram's `request` and `response` tables.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | id | BIGINT UNSIGNED PK AI | | Internal only |
@@ -439,3 +416,51 @@ The schema was finalized on these assumptions. If one turns out wrong, the impac
 | 3 | Raw responses are kept 90 days; decisions 13 months (§6). | Change the purge job's settings only. No schema change. |
 | 4 | DFP score is 0–100. | Normalize it in the API layer. No schema change. |
 | 5 | Client tokens are not stored; only `provider_reference` is. | Add a column to `provider_results`. |
+
+---
+
+## 8. Planned changes (agreed 2026-12-23, not yet migrated)
+
+From the new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) and the first-release rules ([PENDING-DECISIONS.md](PENDING-DECISIONS.md) decisions 4 and 7). These go into a **new** migration when coding resumes; the v1.0 migration is not edited.
+
+### `verification_requests`: created first, completed later
+
+The caller's server creates the row (`POST /v1/verifications`) before the page is shown; the browser call (`POST /v1/verify`) completes it.
+
+| Change | Column | Type | Notes |
+|---|---|---|---|
+| Add | status | ENUM('PENDING','PROCESSING','COMPLETED') | N, default PENDING. The API reports `EXPIRED` for a PENDING row past `expires_at` (no job needed). |
+| Add | expires_at | DATETIME(3) | N. Created + ~15 min. `/v1/verify` only accepts unexpired PENDING rows. |
+| Add | completed_at | DATETIME(3) | Y. Set when the decision is saved. |
+| Add | panelist_id | INT UNSIGNED | Y. Verisoul `account.id` = `{panelistId}-{projectId}` |
+| Add | sample_id | INT UNSIGNED | Y. Caller's sample (`SID`) |
+| Add | unique_id | VARCHAR(64) | Y. Caller's respondent unique id (RD `sn_ud`) |
+| Change | decision | ENUM('VALID','INVALID') | Now **nullable**: empty until COMPLETED |
+| Change | policy_snapshot | JSON | Now **nullable**: set at completion |
+| Change | latency_ms | INT UNSIGNED | Now **nullable**: time spent in `/v1/verify` |
+| Review | respondent_id | VARCHAR(64) | Overlaps `unique_id` / `panelist_id`; keep or drop when migrating |
+
+Single-use claim, in `/v1/verify`:
+```sql
+UPDATE verification_requests
+   SET status = 'PROCESSING'
+ WHERE public_id = ? AND status = 'PENDING' AND expires_at > UTC_TIMESTAMP(3);
+-- 1 row changed → proceed; 0 rows → 404 (unknown/expired) or 409 (already used)
+```
+`ip_address` and `user_agent` are filled in at this step from the browser's request (`X-Azure-ClientIP`).
+
+Indexes: add `(status, expires_at)` for the purge and for reports on verifications that never completed.
+
+Hot paths change accordingly: Q4 becomes **one insert** at creation, plus at completion one claim `UPDATE`, then one transaction that updates the row and inserts the provider results and raw responses. Q5 (`GET /v1/verifications/{id}`) is unchanged.
+
+### Seed changes for the first release
+
+| Change | Rows |
+|---|---|
+| Verisoul SURVEY check becomes the verdict rule | `verisoul / SURVEY / VERDICT / {"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}` replaces the SCORE row |
+| RD COUNTRY check removed | Geo lock stays in TPS and MDFL for now |
+| Registration requesters | `TPS_REG`, `MDFL_REG` and their policies removed (or all OFF) |
+| Verisoul REGISTRATION VERDICT check | Removed with them |
+| `allowed_origins` | Filled with the callers' real page origins |
+
+`VERDICT` params gain `requireAllAllowedFlags` (true = Fake passes only if **every** allowed flag is raised and no other flag is, as TPS and MDFL do today). The `check_type` ENUM is unchanged.
