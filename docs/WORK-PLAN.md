@@ -4,9 +4,9 @@ What has been built, what is left, and in what order.
 
 ## How to read this plan
 
-- The work is split into **6 phases**, done in order.
+- The work is split into **7 phases**, done in order, except that Phase 7 can run alongside Phases 3–6.
 - Each phase has one or more **tasks**, labelled with the phase number and a letter: **2a, 2b, 2c**, and so on.
-- **Tasks in the same phase can be built at the same time** by different people. They touch different files.
+- **Tasks in the same phase can be built at the same time** by different people. They touch different files. (Exception: 7a comes before the rest of Phase 7.)
 - **The same labels are used in the code.** Every unfinished method throws `NotImplementedError('<what>', '<task>')`, for example `NotImplementedError('CircuitBreaker.canCall', '2b')`. To list everything still open:
   ```bash
   grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-23):** Phase 1 is done. In Phase 2, tasks 2a (checks) and 2b (calling a vendor safely) are done; 2c is next. The verification flow redesign ([CLIENT-SDK.md](CLIENT-SDK.md)) mainly affects Phase 4; Phase 2 is unaffected.
+> **Where we are (2026-12-23):** Phase 1 is done. In Phase 2, all three tasks are done, so Phase 2 is done. Phase 3 is next; 3a and 3b need sandbox access, 3c does not. The verification flow redesign ([CLIENT-SDK.md](CLIENT-SDK.md)) mainly affects Phase 4; Phase 2 is unaffected.
 
 ---
 
@@ -24,11 +24,12 @@ Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIEN
 | Phase | What it delivers | Tasks | Needs first | Status | Rough size |
 |---|---|---|---|---|---|
 | **1** | Skeleton: types, wiring, pipeline with fake providers, routes, database | 1 | — | **Done** | — |
-| **2** | Core logic that needs no vendor | 2a Checks · 2b Calling a vendor safely · 2c Config, policy and auth | Phase 1 | **Next** | 3 days |
-| **3** | Real vendors and real storage | 3a Verisoul adapter · 3b RD adapter · 3c Rate limiter and storage | 2b (for 3a, 3b), 2c (for 3c), sandbox access | | 2–3 days |
+| **2** | Core logic that needs no vendor | 2a Checks · 2b Calling a vendor safely · 2c Config, policy and auth | Phase 1 | **Done** | 3 days |
+| **3** | Real vendors and real storage | 3a Verisoul adapter · 3b RD adapter · 3c Rate limiter and storage | 2b (for 3a, 3b), 2c (for 3c), sandbox access (for 3a, 3b) | **Next** | 2–3 days |
 | **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | Designed | 2–3 days |
 | **5** | Live on Azure, tested end to end | 5a Azure setup · 5b End-to-end tests · 5c Ops scripts and runbook | Phase 4 | | 2 days |
 | **6** | Callers switched over | 6 Rollout | Phase 5 | | after staging |
+| **7** | Admin UI for all configuration | 7a Foundation · 7b Requesters and API keys · 7c Providers, rate limits, checks · 7d Countries and policies | 2c; 5a to go live | | not sized yet |
 
 Work that depends on other people (vendor sandboxes, caller teams, Azure) is listed in [Outside the code](#outside-the-code-start-now). **Start it now**: it blocks Phases 3, 5 and 6.
 
@@ -46,6 +47,8 @@ flowchart LR
     P3c --> P4
     P4 --> P5[Phase 5<br/>Azure + end-to-end]
     P5 --> P6[Phase 6<br/>Rollout]
+    P2c --> P7[Phase 7<br/>Admin UI]
+    P5 -. to go live .-> P7
     O[Outside the code:<br/>sandboxes, callers, Azure] -.-> P3a
     O -.-> P3b
     O -.-> P5
@@ -104,17 +107,18 @@ This is the most important test suite in the project: a wrong check either block
 - Breaker tests use `FakeClock` and cover every state change.
 - `verify()` can't throw, even when `callApi` throws something that isn't an `Error`.
 
-### 2c: Config, policy and auth
+### 2c: Config, policy and auth (done)
 
 **Build:**
 - The remaining `ConfigRepository` queries.
 - `PolicyService.resolve()`: the market's row beats the `ZZ` row; checks for the requester's flow; 30 s cache.
 - `ApiKeyAuthenticator.authenticate()`: SHA-256 lookup, 60 s cache.
+- `npm run key:create -- <CODE>`: creates an API key for a requester, prints it once and stores only its hash.
 
 **Files:** `src/server/repositories/config-repository.ts`, `src/server/domain/policy/policy-service.ts`, `src/server/application/api-key-authenticator.ts`; integration tests in `tests/integration/`
 
 **Done when:**
-- Policy tests: a market row overrides `ZZ`; with no market row, `ZZ` applies; an unknown market gives 400; invalid check params drop that provider; cache hit and expiry.
+- Policy tests: a market row overrides `ZZ`; with no market row, `ZZ` applies; a market we don't have gets the `ZZ` policies; a deactivated market gives 400; invalid check params drop that provider; cache hit and expiry.
 - Auth tests: unknown key, inactive key, expired key, inactive requester, malformed header.
 - Every repository method has an integration test against the Docker MySQL.
 
@@ -235,7 +239,7 @@ This is the most important test suite in the project: a wrong check either block
 ### 5c: Ops scripts and runbook
 
 **Build:**
-- SQL scripts: switch a market's ENFORCE provider; add an API key; change a rate limit.
+- SQL scripts: switch a market's ENFORCE provider; change a rate limit. (Adding an API key: `npm run key:create`, done in 2c.)
 - Purge job: raw responses after 90 days; abandoned PENDING rows.
 - Runbook: switch a market, add or rotate a key, read the logs, what to do when a vendor is down.
 
@@ -258,6 +262,84 @@ Steps:
 5. **Rotate the Research Defender keys** once no browser code uses them (they were exposed in browser JavaScript).
 
 A provider added later always starts in **SHADOW** and moves to ENFORCE only after its results have been compared.
+
+---
+
+## Phase 7: Admin UI
+
+**Goal:** an admin can view and change all configuration, for every requester, in a web UI, with no SQL and no deploy.
+**Needs first:** 2c (it reads the same tables), and 5a to go live. Access was settled in [decision 9](PENDING-DECISIONS.md#9-admin-ui-who-uses-it-and-how-they-sign-in-decided). It doesn't block the rollout and can be built alongside Phases 3–6. **7a comes first**; 7b, 7c and 7d can then be built at the same time.
+
+**Until then, configuration is fixed:** it is whatever `db/seed.sql` puts in the config tables, changed only by script (5c). The service already reads those tables, so the UI adds screens on top and the verification code doesn't change.
+
+**Rules for every screen:**
+- **Deactivate, never delete.** Old verifications point at these rows. A policy is switched off with mode `OFF`.
+- **Codes are fixed once created** (`requesters.code`, `providers.code`, `countries.iso_code`): callers, adapters and logs use them.
+- **The server validates every change**, with the same zod schemas the service uses. The UI's own validation is only for convenience.
+- **Every change sets `updated_by`** (and `created_by` on new rows). There is no history of earlier values (decision 9).
+- **Changes are not instant:** up to 30 s for configuration and 60 s for API keys, because of the caches. The UI says so after saving.
+
+### 7a: Foundation
+
+**Build:**
+- Sign-in with email and password against the `users` table. Passwords are stored only as a slow, salted hash (scrypt from `node:crypto`; plain SHA-256 is fine for random API keys, not for passwords).
+- Sessions: a signed, `HttpOnly`, `Secure`, `SameSite` cookie that expires. Needs a new `SESSION_SECRET` env variable. The user's row is checked on every request.
+- Only active users with role `ADMIN` can sign in. `EDITOR` and `VIEWER` stay in the schema, unused for now.
+- A script that creates the first admin and resets a forgotten password (there is no "forgot password" email).
+- Admin layout and navigation; shared table, form and confirmation components.
+- The pattern for admin writes: route → admin service → admin repository. Access check, validation and audit columns are handled in one place.
+- A screen to add and deactivate admins, and to change a password.
+
+**Files:** `src/app/admin/`, `src/app/api/admin/`, `src/server/application/admin/`, `src/server/repositories/` (new write repositories; `ConfigRepository` stays read-only)
+
+**Done when:**
+- Nothing under `/admin` or `/api/admin` works without signing in, except the sign-in page and its endpoint. **The server** checks this on every request; hiding things in the UI is not enough.
+- Deactivating a user or changing their password ends their sessions. The last active admin can't be deactivated.
+- A failed sign-in gives the same answer for an unknown email and a wrong password. No password or hash is ever logged or returned.
+- Requests from other sites can't make changes (CSRF protection), and repeated failed sign-ins are slowed down.
+- Front Door never caches `/admin` or `/api/admin`.
+
+### 7b: Requesters and API keys
+
+**Build:**
+- List, add, edit and deactivate requesters: code, name, description, flow, allowed origins.
+- **Adding a requester** also creates its first API key and its default (`ZZ`) policies. A provider with no policy row is OFF, so without them nothing would be verified.
+- **API keys:** list (prefix, created, expires, last used), create, revoke, and **cycle**. Cycling creates a new key and sets the old one to expire after a chosen overlap (e.g. 7 days), so the caller can switch without downtime. For a leaked key, the overlap can be zero.
+- Keys are generated the same way as in `scripts/create-api-key.mjs`.
+
+**Done when:**
+- The full key is shown **once**, right after it is created. Only its hash and prefix are stored, and it appears in no log and no later response.
+- After cycling, both keys work during the overlap; afterwards only the new one does.
+- A requester added in the UI can make a successful request with no SQL.
+
+### 7c: Providers, rate limits and checks
+
+**Build:**
+- List, add, edit and deactivate providers: name, timeout, retries.
+- Rate limits per provider: several are allowed (e.g. per minute and per day); no limit is also valid.
+- Checks per provider and flow: type, order, and a form for each check type's params (no raw JSON).
+
+**A new vendor still needs code first:** its adapter, its browser loader and its env variables. The UI therefore offers only providers whose adapter is registered (`VerifierRegistry.codes()`) and that have no row yet. Vendor secrets stay in env variables and are never shown in the UI.
+
+**Done when:**
+- An active provider without an adapter can't be saved. It would stop the app from starting at the next restart.
+- Invalid check params can't be saved. At run time they would switch the provider off.
+- The UI warns when a provider has an ENFORCE policy but no active checks for that flow: it would always pass.
+
+### 7d: Countries and policies
+
+**Build:**
+- List, add, edit and deactivate countries. A new country uses the `ZZ` policies until it gets its own.
+- Policy grid for each requester: countries × providers, showing the mode, the score cap, and whether a value is the country's own or comes from `ZZ`.
+- Edit a policy (mode, score cap), or add a country's own policy.
+- A confirmation showing before and after for any change that involves ENFORCE.
+
+**Done when:**
+- The grid shows exactly what `PolicyService.resolve()` returns (tested against it).
+- Every save adds 1 to `version`. If someone else changed the policy meanwhile, the save is refused and nothing is overwritten.
+- `ZZ` can't be deactivated.
+- The UI warns when a requester and country end up with no ENFORCE provider: every request would be VALID.
+- A provider's first policy starts in SHADOW, or needs an extra confirmation.
 
 ---
 

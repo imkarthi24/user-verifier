@@ -210,7 +210,7 @@ Each entry lists the class's purpose, its public API, what it depends on, the ru
 
 #### `ApiKeyAuthenticator`
 ```ts
-constructor(repo: ConfigRepository, clock: Clock)
+constructor(deps: { repo, cache, clock, log })
 authenticate(authorizationHeader: string | null): Promise<Requester>   // throws UnauthorizedError
 ```
 - Reads `Bearer <key>`, computes `sha256(key)`, and looks up the hash with `repo.findApiKey(hash)`. Rejects if the key or requester is inactive, or the key has expired.
@@ -235,7 +235,7 @@ getById(publicId: string, requester: Requester): Promise<VerificationRecord | nu
 6. `await repo.save(...)`. **If the save fails, log at ERROR level and still return the decision.** Our DB problem must not block the respondent, and the decision is already made.
 7. Map to the response DTO: `{ verificationId, decision, reasons, country, providers[] }`. Each provider entry carries its own `policyVersion`, because policy rows are versioned per provider. A single top-level version would be ambiguous.
 
-- **It never throws because of a provider.** Only auth/validation errors (from the route) and an unknown market can fail a request.
+- **It never throws because of a provider.** Only auth/validation errors (from the route), a deactivated market or a failed config lookup can fail a request.
 - **Test** with fakes for every dependency: the call order; skipped providers are not called; a save failure still returns a decision; the response shape.
 
 #### `ClientConfigService`
@@ -251,14 +251,14 @@ getConfig(requesterCode: string, market: string, origin: string | null): Promise
 
 #### `PolicyService`: `policy/policy-service.ts`
 ```ts
-constructor(repo: ConfigRepository, cache: TtlCache, registry: VerifierRegistry)
+constructor(deps: { repo, checks, cache, log })
 resolve(requester: Requester, market: string): Promise<ResolvedPolicy>   // throws UnknownMarketError
 ```
 - Cache key `${requester.id}:${market}`, with a TTL of 30 s.
 - Loads the policy rows for `[market, 'ZZ']`. **For each provider, the market row beats the ZZ row.** Providers with no row are OFF. Inactive providers are removed.
 - Attaches each provider's settings (timeout, retries, onError) and its rate limits, plus its **checks for `requester.flow`**. The check params are validated with each check's `paramsSchema`. **Invalid params are a config bug:** log at ERROR level, drop the provider from the plans, and treat it as OFF. Never guess the params.
 - `snapshot` includes OFF providers, so the stored request shows the full picture.
-- An unknown or inactive market throws `UnknownMarketError` (400). Seed every market the callers use.
+- A market that isn't in `countries` uses the `ZZ` policies and is logged as a warning. A deactivated market throws `UnknownMarketError` (400).
 - **Test:** market overrides ZZ; ZZ fallback; no rows → nothing to run; invalid params → provider dropped; cache hit and expiry (fake clock).
 
 #### `RateLimiter` (interface, `domain/ratelimit/`) + `MySqlRateLimiter` (`repositories/`, because it contains SQL)
@@ -605,7 +605,7 @@ Phases and tasks use one numbering, the same as the task labels in each stub's `
 | 1 | `types.ts`, `Verifier`, `Check`, `RateLimiter` interfaces, `errors.ts`, `container.ts`, `FakeVerifier`, route + `VerificationService` wired end to end (**done**) | — |
 | 2a | The 4 checks + table-driven tests of the real rules (the `DecisionEngine` combining logic was done in task 1) | 1 |
 | 2b | `BaseVerifier` + `CircuitBreaker` + `HttpClient` + tests (**done**) | 1 |
-| 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator` | 1 |
+| 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator`, API key script (**done**) | 1 |
 | 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests | 2c |
@@ -622,7 +622,7 @@ Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the 
 Tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md). Points specific to this document:
 
 1. **Callers treat anything other than `COMPLETED` as VALID** (fail-open). Assumed by the new flow; to be agreed with the caller teams (pending decision 2).
-2. **Unknown market → 400** from `POST /v1/verifications`, or quietly use ZZ (pending decision 3).
+2. **Unknown market**: decided, it uses the `ZZ` policies (decision 3).
 3. **`providers.on_error`** is honoured by the engine as designed. INVALID is allowed by the schema but should not be used (see the earlier discussion).
 
 ---
@@ -651,7 +651,7 @@ create(requester: Requester, input: VerificationInput): Promise<{ verificationId
 complete(req: VerifyRequest, client: { ip?: string; userAgent?: string; origin: string | null }): Promise<void>
 getById(publicId: string, requester: Requester): Promise<VerificationRecord | null>   // + status
 ```
-- `create`: validate the market (`UnknownMarketError` → 400), insert the row as PENDING with `expires_at`, build `sdkUrl`.
+- `create`: validate the market (deactivated: `UnknownMarketError` → 400), insert the row as PENDING with `expires_at`, build `sdkUrl`.
 - `complete`: `repo.claim(publicId)` (PENDING → PROCESSING, once only; `NotFoundError` 404 / `ConflictError` 409), check `origin` against the requester's `allowedOrigins` (`ForbiddenError` 403), then the existing steps: policy → token / rate-limit gates → orchestrator → engine → `repo.complete(...)`. A save failure is still logged, not thrown.
 
 **`SdkScriptService`** replaces `ClientConfigService`:

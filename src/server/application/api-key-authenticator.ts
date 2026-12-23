@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto';
 import type { Requester } from '../domain/types';
 import type { ConfigRepository } from '../repositories/config-repository';
 import type { Clock } from '../shared/clock';
-import { NotImplementedError } from '../shared/errors';
+import { UnauthorizedError } from '../shared/errors';
 import type { Logger } from '../logging/logger';
 import type { TtlCache } from '../shared/ttl-cache';
+import { parseBearer } from './http';
+
+const TOUCH_INTERVAL_MS = 60_000;
 
 export interface ApiKeyAuthenticatorDeps {
   repo: Pick<ConfigRepository, 'findApiKey' | 'touchApiKey'>;
@@ -17,16 +21,47 @@ export class ApiKeyAuthenticator {
   constructor(private readonly deps: ApiKeyAuthenticatorDeps) {}
 
   /**
-   * TODO(2c):
-   *  - key = parseBearer(header) (application/http.ts); missing → UnauthorizedError
-   *  - hash = sha256 hex of the key (node:crypto); look up via cache, then repo.findApiKey(hash)
-   *  - reject (UnauthorizedError) if: no row, key inactive, requester inactive, expires_at in the past
-   *  - cache rejections too (null), so guessing keys doesn't hit the DB
-   *  - repo.touchApiKey() at most once a minute per key, NOT awaited (log failures)
-   *  - never log the key itself; the first 8 chars (key_prefix) are fine
+   * Throws UnauthorizedError with the same message for every rejected key; the log has the reason.
+   * Results are cached for 60 s, rejections too, so a revoked or expired key can work for up to 60 s more.
    */
-  async authenticate(_authorizationHeader: string | null): Promise<Requester> {
-    void this.deps;
-    throw new NotImplementedError('ApiKeyAuthenticator.authenticate', '2c');
+  async authenticate(authorizationHeader: string | null): Promise<Requester> {
+    const key = parseBearer(authorizationHeader);
+    if (!key) throw new UnauthorizedError('Missing or malformed Authorization header');
+
+    const hash = createHash('sha256').update(key).digest('hex'); // same as scripts/create-api-key.mjs
+    const requester = await this.deps.cache.getOrLoad(hash, () => this.load(hash, key.slice(0, 8)));
+    if (!requester) throw new UnauthorizedError('Invalid API key');
+    return requester;
+  }
+
+  /** Runs at most once a minute per key (the cache), so last_used_at is updated at most that often. */
+  private async load(hash: string, keyPrefix: string): Promise<Requester | null> {
+    const { repo, clock, log } = this.deps;
+    const found = await repo.findApiKey(hash);
+    const now = clock.now();
+
+    const rejection = !found
+      ? 'unknown key'
+      : !found.key.isActive
+        ? 'key inactive'
+        : found.key.expiresAt && found.key.expiresAt <= now
+          ? 'key expired'
+          : !found.requester.isActive
+            ? 'requester inactive'
+            : null;
+    if (!found || rejection) {
+      log.warn({ keyPrefix, requester: found?.requester.code, reason: rejection }, 'API key rejected');
+      return null;
+    }
+
+    const { key } = found;
+    // Another instance may have updated it already.
+    if (!key.lastUsedAt || now.getTime() - key.lastUsedAt.getTime() >= TOUCH_INTERVAL_MS) {
+      // Not awaited: the request must not wait for, or fail because of, this write.
+      repo.touchApiKey(key.id, now).catch((err: unknown) => log.error({ err, keyPrefix }, 'failed to update last_used_at'));
+    }
+
+    const { id, code, flow, allowedOrigins } = found.requester;
+    return { id, code, flow, allowedOrigins };
   }
 }

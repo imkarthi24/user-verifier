@@ -1,6 +1,5 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import type { Decision, Flow, Mode, Requester } from '../domain/types';
-import { NotImplementedError } from '../shared/errors';
 
 /** Row shapes returned to PolicyService / ApiKeyAuthenticator. Already camelCased. */
 export interface ApiKeyRow {
@@ -9,6 +8,8 @@ export interface ApiKeyRow {
   expiresAt: Date | null;
   lastUsedAt: Date | null;
 }
+
+export type RequesterRow = Requester & { isActive: boolean };
 
 export interface PolicyRow {
   countryIso: string; // the market code, or 'ZZ' for the default row
@@ -39,11 +40,11 @@ export interface RateLimitRow {
 }
 
 /**
- * All read-only config queries. Plain SQL with ? placeholders; returns camelCased objects, never raw rows.
+ * All config queries (read-only, except touchApiKey). Plain SQL with ? placeholders; returns camelCased objects, never raw rows.
  * Every method needs an integration test (tests/integration/) against real MySQL.
  */
 export class ConfigRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pick<Pool, 'execute' | 'query'>) {}
 
   /** Example of the pattern to follow: execute with placeholders, then map rows to typed values. */
   async activeProviderCodes(): Promise<string[]> {
@@ -53,41 +54,117 @@ export class ConfigRepository {
     return rows.map((r) => String(r.code));
   }
 
-  async findApiKey(_keyHash: string): Promise<{ key: ApiKeyRow; requester: Requester & { isActive: boolean } } | null> {
-    // TODO(2c): requester_api_keys JOIN requesters WHERE key_hash = ?
-    throw new NotImplementedError('ConfigRepository.findApiKey', '2c');
+  async findApiKey(keyHash: string): Promise<{ key: ApiKeyRow; requester: RequesterRow } | null> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT k.id AS key_id, k.is_active AS key_is_active, k.expires_at, k.last_used_at,
+              r.id, r.code, r.flow, r.allowed_origins, r.is_active
+         FROM requester_api_keys k
+         JOIN requesters r ON r.id = k.requester_id
+        WHERE k.key_hash = ?`,
+      [keyHash],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      key: { id: row.key_id, isActive: row.key_is_active, expiresAt: row.expires_at, lastUsedAt: row.last_used_at },
+      requester: toRequester(row),
+    };
   }
 
-  async findRequesterByCode(_code: string): Promise<(Requester & { isActive: boolean }) | null> {
-    // TODO(2c)
-    throw new NotImplementedError('ConfigRepository.findRequesterByCode', '2c');
+  async findRequesterByCode(code: string): Promise<RequesterRow | null> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id, code, flow, allowed_origins, is_active FROM requesters WHERE code = ?',
+      [code],
+    );
+    return rows[0] ? toRequester(rows[0]) : null;
   }
 
-  async findCountry(_isoCode: string): Promise<{ id: number; isActive: boolean } | null> {
-    // TODO(2c)
-    throw new NotImplementedError('ConfigRepository.findCountry', '2c');
+  async findCountry(isoCode: string): Promise<{ id: number; isActive: boolean } | null> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT id, is_active FROM countries WHERE iso_code = ?', [
+      isoCode,
+    ]);
+    return rows[0] ? { id: rows[0].id, isActive: rows[0].is_active } : null;
   }
 
   /** Policy rows for this requester in the given markets (the request's market and 'ZZ'), joined with providers. */
-  async loadPolicyRows(_requesterId: number, _isoCodes: string[]): Promise<PolicyRow[]> {
-    // TODO(2c): policies JOIN countries JOIN providers WHERE requester_id = ? AND countries.iso_code IN (?)
-    //   Use pool.query (not execute) for the IN list: mysql2 expands arrays safely there.
-    throw new NotImplementedError('ConfigRepository.loadPolicyRows', '2c');
+  async loadPolicyRows(requesterId: number, isoCodes: string[]): Promise<PolicyRow[]> {
+    if (isoCodes.length === 0) return [];
+    // query, not execute: only query expands an array for IN (?). It still escapes every value.
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT c.iso_code, c.id AS country_id, p.id AS provider_id, p.code, p.is_active,
+              pol.mode, pol.score_threshold_cap, pol.version, p.timeout_ms, p.max_retries, p.on_error
+         FROM policies pol
+         JOIN countries c ON c.id = pol.country_id
+         JOIN providers p ON p.id = pol.provider_id
+        WHERE pol.requester_id = ? AND c.iso_code IN (?)
+        ORDER BY p.code, c.iso_code`,
+      [requesterId, isoCodes],
+    );
+    return rows.map((r) => ({
+      countryIso: r.iso_code,
+      countryId: r.country_id,
+      providerId: r.provider_id,
+      providerCode: r.code,
+      providerIsActive: r.is_active,
+      mode: r.mode,
+      scoreThresholdCap: r.score_threshold_cap,
+      version: r.version,
+      timeoutMs: r.timeout_ms,
+      maxRetries: r.max_retries,
+      onError: r.on_error,
+    }));
   }
 
-  async loadChecks(_providerIds: number[], _flow: Flow): Promise<CheckRow[]> {
-    // TODO(2c): provider_checks WHERE provider_id IN (?) AND flow = ? AND is_active ORDER BY provider_id, sort_order
-    throw new NotImplementedError('ConfigRepository.loadChecks', '2c');
+  async loadChecks(providerIds: number[], flow: Flow): Promise<CheckRow[]> {
+    if (providerIds.length === 0) return []; // IN () is a syntax error
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT provider_id, check_type, params, sort_order
+         FROM provider_checks
+        WHERE provider_id IN (?) AND flow = ? AND is_active = TRUE
+        ORDER BY provider_id, sort_order, id`,
+      [providerIds, flow],
+    );
+    return rows.map((r) => ({
+      providerId: r.provider_id,
+      checkType: r.check_type,
+      params: r.params,
+      sortOrder: r.sort_order,
+    }));
   }
 
-  async loadRateLimits(_providerIds: number[]): Promise<RateLimitRow[]> {
-    // TODO(2c): provider_rate_limits WHERE provider_id IN (?) AND is_active
-    throw new NotImplementedError('ConfigRepository.loadRateLimits', '2c');
+  async loadRateLimits(providerIds: number[]): Promise<RateLimitRow[]> {
+    if (providerIds.length === 0) return [];
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id, provider_id, limit_max, window_seconds
+         FROM provider_rate_limits
+        WHERE provider_id IN (?) AND is_active = TRUE
+        ORDER BY provider_id, id`,
+      [providerIds],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      providerId: r.provider_id,
+      limitMax: r.limit_max,
+      windowSeconds: r.window_seconds,
+    }));
   }
 
   /** Fire-and-forget from ApiKeyAuthenticator; at most once a minute per key. */
-  async touchApiKey(_id: number, _at: Date): Promise<void> {
-    // TODO(2c)
-    throw new NotImplementedError('ConfigRepository.touchApiKey', '2c');
+  async touchApiKey(id: number, at: Date): Promise<void> {
+    // updated_at = updated_at stops ON UPDATE from changing it: using a key is not an edit.
+    await this.pool.execute(
+      'UPDATE requester_api_keys SET last_used_at = ?, updated_at = updated_at WHERE id = ?',
+      [at, id],
+    );
   }
+}
+
+function toRequester(row: RowDataPacket): RequesterRow {
+  return {
+    id: row.id,
+    code: row.code,
+    flow: row.flow,
+    allowedOrigins: row.allowed_origins ?? [],
+    isActive: row.is_active,
+  };
 }

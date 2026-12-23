@@ -9,7 +9,6 @@ Open decisions, and decisions made recently with their outcome. Each entry says 
 | 2 | [What callers do when we fail or have no result](#2-what-callers-do-when-we-fail-or-have-no-result) | **High** | Phase 6 (rollout) |
 | 6 | [Questions for callers, vendors and Azure](#6-questions-for-callers-vendors-and-azure) | **High** | Tasks 3a, 3b, 5a; Phase 6 |
 | 8 | [Old reporting tables and other RD flows](#8-old-reporting-tables-and-other-rd-flows) | Medium | Phase 6 (rollout) |
-| 3 | [Unknown market: 400 or use `ZZ`](#3-unknown-market-400-or-use-zz) | Medium | Task 2c |
 | 5 | [Smaller simplifications](#5-smaller-simplifications) | Low | Nothing |
 
 ## Decided
@@ -17,7 +16,9 @@ Open decisions, and decisions made recently with their outcome. Each entry says 
 | # | Decision | Decided | Outcome |
 |---|---|---|---|
 | 1 | [Browser SDK and verification flow](#1-browser-sdk-and-verification-flow-decided) | 2026-12-23 | Caller server registers the verification; our script calls `/v1/verify`; caller server reads the result. Full design: [CLIENT-SDK.md](CLIENT-SDK.md) |
+| 3 | [Unknown market: 400 or use `ZZ`](#3-unknown-market-400-or-use-zz-decided) | 2026-12-24 | Use the `ZZ` policies; 400 only for a deactivated market |
 | 4 | [Registration requesters](#4-registration-requesters-decided) | 2026-12-23 | Out of scope for the first release |
+| 9 | [Admin UI: who uses it, and how they sign in](#9-admin-ui-who-uses-it-and-how-they-sign-in-decided) | 2026-12-23 | Admins who manage all configuration; sign-in with the `users` table; no change history |
 | 7 | [Rules for the first release](#7-rules-for-the-first-release-decided) | 2026-12-23 | Match today's behaviour exactly |
 
 ---
@@ -53,9 +54,12 @@ Facts that shaped it:
 
 The design assumes callers treat **anything other than `COMPLETED`** (`PENDING`, `PROCESSING`, `EXPIRED`, an error, a timeout, or a failed `POST /v1/verifications`) as **VALID** (fail-open). This must be agreed with the TPS and MDFL teams and written into the integration guide.
 
-## 3. Unknown market: 400 or use `ZZ`
+## 3. Unknown market: 400 or use `ZZ` (decided)
 
-An unknown or inactive market returns 400 from `POST /v1/verifications`. With the new flow, that error reaches the caller's server before the page is shown, so the caller simply skips verification (decision 2). The alternative is to quietly use the `ZZ` default policy. Lower risk than before; still to confirm.
+**Decided 2026-12-24:** a market that isn't in `countries` uses the requester's `ZZ` policies, so those visitors are still checked. With a 400 the caller would skip verification, so forgetting to add a country would quietly turn off fraud checks there.
+
+- A market that **is** in `countries` but was deactivated still gives 400 (`UNKNOWN_MARKET`).
+- The request is saved with `ZZ` as its country. The real market is only in the logs, including a warning each time such a policy is loaded.
 
 ## 4. Registration requesters (decided)
 
@@ -94,3 +98,11 @@ From [RD-VERISOUL-REFERENCE.md §9](RD-VERISOUL-REFERENCE.md#9-what-this-means-f
 
 - **Old tables.** TPS and MDFL save vendor results to `dbo.ResearchDefenderSave` and `dbo.VerisoulResponse`, and reports may read them. Options: (a) the apps keep writing those tables from our `GET /v1/verifications/:id` response; (b) reports move to our database; (c) the service writes the old tables too (not recommended: it ties us to their schema). Needs input from whoever owns the reports.
 - **Other RD flows** (TPS only): RD at survey end (log only, hidden iframe) and RD's open-ended answer review. **Proposed:** out of scope for the first release; they keep working as today until moved. Note: they also use the exposed RD keys, so the key rotation must wait for them too, or they must move first.
+
+## 9. Admin UI: who uses it, and how they sign in (decided)
+
+**Decided 2026-12-23**, for Phase 7 in [WORK-PLAN.md](WORK-PLAN.md#phase-7-admin-ui):
+
+- **Who:** an admin who manages the configuration of the whole service. Access is not split by requester, and the calling teams don't get logins.
+- **Sign-in:** email and password, using the existing `users` table.
+- **Change history:** not needed. The audit columns show who last changed a row, and when; earlier values are not kept. `policy_snapshot` on each verification still shows which modes were in effect at the time.

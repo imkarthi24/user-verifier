@@ -21,6 +21,7 @@ cp .env.example .env          # dummy provider values are fine until you have sa
 docker compose up -d          # MySQL 8.4 on localhost:3306
 npm run db:up                 # apply migrations (dbmate)
 npm run db:seed               # providers, today's rules, requesters, default policies
+npm run key:create -- TPSWEB  # an API key for local calls; printed once
 npm run dev                   # http://localhost:3000
 curl localhost:3000/health
 ```

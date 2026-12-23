@@ -80,7 +80,7 @@ We check the key (**401**), validate the body and the market (**400**), save the
 | # | Step | Class | Can fail the request? |
 |---|---|---|---|
 | 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Check the page's `Origin`. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409 / 403** (no vendor is called) |
-| 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. Attach each provider's checks for the requester's flow. Cached 30 s. | `PolicyService` | No |
+| 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. A market we don't have uses the `ZZ` rows. Attach each provider's checks for the requester's flow. Cached 30 s. | `PolicyService` | No |
 | 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `RateLimiter` | No |
 | 4 | Call the remaining providers **in parallel**, server to server. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
 | 5 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
@@ -200,11 +200,12 @@ The base setup is done. It is a working pipeline with fakes. Everything left is 
 | Phase | What | Tasks | Status |
 |---|---|---|---|
 | 1 | Skeleton: types, wiring, pipeline with fakes, routes, database | 1 | Done |
-| 2 | Core logic that needs no vendor | 2a checks · 2b calling a vendor safely · 2c config, policy, auth | Next |
+| 2 | Core logic that needs no vendor | 2a checks · 2b calling a vendor safely · 2c config, policy, auth | Done |
 | 3 | Real vendors and storage | 3a Verisoul · 3b RD · 3c rate limiter, storage | Needs sandbox access |
 | 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | Designed, waiting for review |
 | 5 | Live on Azure, tested end to end | 5a Azure setup · 5b end-to-end tests · 5c ops scripts, runbook | |
 | 6 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 6 | |
+| 7 | Admin UI for all configuration (until then: `db/seed.sql` and scripts) | 7a foundation · 7b requesters, API keys · 7c providers, limits, checks · 7d countries, policies | Can run alongside 3–6 |
 
 ### Picking up a piece of work
 

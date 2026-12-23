@@ -97,7 +97,7 @@ Response `201`:
 }
 ```
 
-Errors: `401` bad key, `400` invalid body or unknown market. On any error the caller shows the page without verification and treats the respondent as VALID.
+Errors: `401` bad key, `400` invalid body or deactivated market. On any error the caller shows the page without verification and treats the respondent as VALID.
 
 ### 3.2 `GET /v1/sdk.js?requester=TPSWEB&market=US`
 
@@ -262,7 +262,7 @@ A missing token → that provider is `SKIPPED / NO_TOKEN` (fail-open), as before
 
 | What fails | What happens |
 |---|---|
-| `POST /v1/verifications` fails (our service down, bad input, unknown market) | Caller skips verification for this respondent: VALID |
+| `POST /v1/verifications` fails (our service down, bad input, deactivated market) | Caller skips verification for this respondent: VALID |
 | `sdk.js` doesn't load (blocked, network) | Caller's safety-net timeout posts back; the row stays `PENDING` → `EXPIRED`; caller treats it as VALID |
 | One vendor SDK fails in the browser | That provider has no token → `SKIPPED / NO_TOKEN` → VALID for that provider; others still decide |
 | `/v1/verify` slow or failing | Script's time limit → `onDone()`; if the server finishes later, the caller may still see `COMPLETED` on its GET; otherwise VALID |

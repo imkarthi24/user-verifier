@@ -2,7 +2,7 @@
 -- VerificationService: seed data v1.0
 -- Today's rules as configuration (Detailed Design §7), default policies.
 -- Safe to run once on an empty schema. API keys are NOT seeded: create
--- them with the key-generation script so the plain key is never in git.
+-- them with "npm run key:create -- <CODE>" so the plain key is never in git.
 -- =====================================================================
 
 SET NAMES utf8mb4;

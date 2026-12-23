@@ -36,4 +36,13 @@ describe('TtlCache', () => {
     await cache.getOrLoad('k', load);
     expect(load).toHaveBeenCalledTimes(1);
   });
+
+  it('drops the oldest entry when full; setting a key again makes it the newest', () => {
+    const cache = new TtlCache<number>(1000, new FakeClock(), 2);
+    cache.set('a', 1);
+    cache.set('b', 2);
+    cache.set('a', 3); // no eviction: the key was already there
+    cache.set('c', 4);
+    expect([cache.get('a'), cache.get('b'), cache.get('c')]).toEqual([3, undefined, 4]);
+  });
 });
