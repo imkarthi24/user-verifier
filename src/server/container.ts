@@ -82,10 +82,20 @@ export function buildContainer(): Container {
   return { log, configRepo, registry, authenticator, verificationService, clientConfigService };
 }
 
-const g = globalThis as unknown as { __vsContainer?: Container };
+let container: Container | undefined;
 
-/** Lazily built once per process (globalThis survives Next.js dev hot reloads). */
+/**
+ * Built lazily, once per loaded copy of this module.
+ *
+ * Deliberately NOT kept on globalThis: in dev, a hot reload re-creates this module, so the
+ * container is rebuilt from the new code. (On globalThis it would keep running the old code,
+ * e.g. a stub you had just implemented, until the server restarted.) The DB pool is the one
+ * thing that must survive reloads, so db/pool.ts keeps it on globalThis instead.
+ *
+ * startup() (instrumentation bundle) and the routes may each build their own container. That's
+ * fine: they share the pool, and the startup one is only used for the startup checks.
+ */
 export function getContainer(): Container {
-  g.__vsContainer ??= buildContainer();
-  return g.__vsContainer;
+  container ??= buildContainer();
+  return container;
 }

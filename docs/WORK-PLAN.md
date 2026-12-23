@@ -70,7 +70,7 @@ What's in place:
 
 Goal: everything that doesn't need a vendor is implemented and unit-tested.
 
-**First task for whoever starts Phase 1:** bring up MySQL (`docker compose up -d`, `npm run db:up`, `npm run db:seed`) and fix anything that fails. The migration and seed have not yet run against a real database.
+**Local database:** the migration and seed have been run against MySQL 8.4 in Docker and work (`docker compose up -d`, `npm run db:up`, `npm run db:seed`). The app starts against it and `/health` returns 200.
 
 ### 1A: Decision checks (step 2a)
 

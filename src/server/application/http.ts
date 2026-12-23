@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getRootLogger } from '../logging/pino-logger';
-import { ApiError, NotImplementedError, ValidationError } from '../shared/errors';
+import { isApiError, isNotImplementedError, ValidationError } from '../shared/errors';
 
 /**
  * Framework-agnostic HTTP helpers (standard Request/Response only, no Next.js imports).
@@ -24,14 +24,15 @@ export function withErrorHandling<C = unknown>(handler: Handler<C>): Handler<C> 
 }
 
 function toErrorResponse(err: unknown, requestId: string, req: Request): Response {
-  if (err instanceof ApiError) {
+  if (isApiError(err)) {
     return errorJson(err.status, err.code, err.message, err.details);
   }
+  // Zod errors only come from parsing the request inside the route, so instanceof is safe here.
   if (err instanceof z.ZodError) {
     const details = err.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
     return errorJson(400, 'VALIDATION_ERROR', 'Request validation failed', details);
   }
-  if (err instanceof NotImplementedError) {
+  if (isNotImplementedError(err)) {
     return errorJson(501, 'NOT_IMPLEMENTED', err.message);
   }
   // Unexpected: log everything, return nothing internal (no stack traces in responses).

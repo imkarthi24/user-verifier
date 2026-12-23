@@ -470,9 +470,11 @@ export function buildContainer(): Container {
   registry.register(new ResearchDefenderVerifier(http, new CircuitBreaker(BREAKER_DEFAULTS, clock), clock, log));
   // ... PolicyService, MySqlRateLimiter, Orchestrator, DecisionEngine(new CheckRegistry([...])), services
 }
-export const container = globalThis.__container ??= buildContainer();
+export function getContainer(): Container { return (container ??= buildContainer()); }  // module-level, NOT globalThis
 ```
 At startup (`instrumentation.ts`): validate the env, then `registry.assertCovers(await configRepo.activeProviderCodes())`. **Either failing stops the app.**
+
+The container is kept in a module-level variable, not on `globalThis`, so a dev hot reload rebuilds it from the new code. Only the DB pool lives on `globalThis`, so reloads don't leak connections. Because Next.js may load a module more than once in a process, **recognise our errors with `isApiError()` / `isNotImplementedError()` from `shared/errors.ts`, never `instanceof`.**
 
 ---
 
