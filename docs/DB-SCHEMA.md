@@ -440,6 +440,12 @@ The caller's server creates the row (`POST /v1/verifications`) before the page i
 | Change | latency_ms | INT UNSIGNED | Now **nullable**: time spent in `/v1/verify` |
 | Review | respondent_id | VARCHAR(64) | Overlaps `unique_id` / `panelist_id`; keep or drop when migrating |
 
+### `verification_provider_results`
+
+| Change | Column | Type | Notes |
+|---|---|---|---|
+| Change | verdict | ENUM('REAL','FAKE','OTHER') | Add `OTHER`: a verdict the adapter didn't recognise. `VerdictCheck` fails it. The code already uses it (task 2a). |
+
 Single-use claim, in `/v1/verify`:
 ```sql
 UPDATE verification_requests

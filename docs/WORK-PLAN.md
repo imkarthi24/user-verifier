@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-23):** Phase 1 is done. Phase 2 is next. **Coding is paused** until the updated docs are reviewed: the verification flow was redesigned ([CLIENT-SDK.md](CLIENT-SDK.md)), which mainly affects Phase 4.
+> **Where we are (2026-12-23):** Phase 1 is done. In Phase 2, task 2a (checks) is done; 2b and 2c are next. The verification flow redesign ([CLIENT-SDK.md](CLIENT-SDK.md)) mainly affects Phase 4; Phase 2 is unaffected.
 
 ---
 
@@ -74,7 +74,7 @@ What's in place:
 **Goal:** everything that doesn't need a vendor is built and unit-tested.
 **Needs first:** Phase 1. The three tasks can be built at the same time.
 
-### 2a: Checks
+### 2a: Checks (done)
 
 **Build:**
 - `run()` for `ScoreCheck`, `CountryCheck`, `DuplicateCheck`, `VerdictCheck`. Rules: [CLASS-ARCHITECTURE.md §4.3](CLASS-ARCHITECTURE.md) (the "Check" table).

@@ -380,7 +380,7 @@ interface Check<P> {
 | `ScoreCheck` | `{direction:'AT_LEAST'\|'AT_MOST', cap:number\|null}` | `cap = input.scoreThresholdCap ?? params.cap`; `threshold = dfp != null ? (cap != null ? min(dfp, cap) : dfp) : cap`. If `threshold` or `score` is null → skipped. AT_LEAST passes if `score ≥ threshold`; AT_MOST passes if `score ≤ threshold`. `thresholdUsed` is returned. | `SCORE_BELOW_THRESHOLD` / `SCORE_ABOVE_THRESHOLD` |
 | `CountryCheck` | `{when:'ALWAYS'\|'GEO_LOCK_ONLY'}` | Skipped if the country is unknown, `expectedCountry` is missing, or `GEO_LOCK_ONLY && !geoLock`. Passes if they're equal (case-insensitive). | `COUNTRY_MISMATCH` |
 | `DuplicateCheck` | `{}` | Skipped if `isDuplicate` is undefined; fails if true | `DUPLICATE` |
-| `VerdictCheck` | `{allowedFlags:string[], requireCountryMatch:boolean}` | Skipped if the verdict is undefined. Passes if `REAL`. If `FAKE`, it passes only when the flags are non-empty **and** all are in `allowedFlags` **and** (if `requireCountryMatch`) the country is known and equals `expectedCountry`. | `VERDICT_FAKE` |
+| `VerdictCheck` | `{allowedFlags:string[], requireAllAllowedFlags:boolean, requireCountryMatch:boolean}` | Skipped if the verdict is undefined. Passes if `REAL`. Fails if `OTHER` (a value the adapter didn't recognise). If `FAKE`, it passes only when the flags are non-empty **and** all are in `allowedFlags` **and** (if `requireAllAllowedFlags`) every allowed flag is raised **and** (if `requireCountryMatch`) the country is known and equals `expectedCountry`. Today's Verisoul rule uses both options. | `VERDICT_FAKE`, `VERDICT_OTHER` |
 
 The checks are wired up by a typed object, not a registry class:
 
@@ -673,7 +673,7 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 ### 10.4 Domain layer
 
 - **`Verifier`**: `clientAssets()` becomes `browserLoader(): { source: string; config: Record<string, unknown> }`. `source` is the provider's plain-JS loader (`providers/<code>/browser-loader.ts`); `config` holds **public** values only (Verisoul project ID and SDK host; RD publishable key and environment). `FakeVerifier` returns a loader that yields a fixed token.
-- **`VerdictCheck`**: params gain `requireAllAllowedFlags` (Fake passes only if every allowed flag is raised and no other flag is, plus the country match). `OTHER` fails; `undefined` is skipped.
+- **`VerdictCheck`** (**done in 2a**): params gain `requireAllAllowedFlags` (Fake passes only if every allowed flag is raised and no other flag is, plus the country match). `OTHER` fails; `undefined` is skipped.
 - **Adapters**: Verisoul `callApi` sends `account.id = "{panelistId}-{projectId}"`; RD uses the v3 server-to-server search with the private key and the `token` header (see [CLIENT-SDK.md §6.4](CLIENT-SDK.md#64-what-our-server-does-with-the-tokens)). The RD URL contains the private key: never log it.
 - **Policy, orchestrator, decision engine, rate limiter, circuit breaker**: no change.
 
@@ -695,7 +695,7 @@ findByPublicId(publicId: string, requesterId: number): Promise<VerificationRecor
 
 | Task | Effect |
 |---|---|
-| 2a (checks) | `VerdictCheck` implements `requireAllAllowedFlags` and `OTHER` |
+| 2a (checks) | **Done.** `VerdictCheck` implements `requireAllAllowedFlags` and `OTHER` |
 | 2b, 2c | None |
 | 3a, 3b (adapters) | Use `clientData`; RD uses v3 server-to-server search; each adapter adds its `browser-loader.ts` |
 | 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete`; new migration |

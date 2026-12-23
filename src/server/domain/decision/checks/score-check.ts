@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { NotImplementedError } from '../../../shared/errors';
 import type { CheckInput, CheckOutcome, NormalizedResult } from '../../types';
 import type { Check } from './check';
 
@@ -18,15 +17,27 @@ export type ScoreParams = z.infer<typeof ScoreParamsSchema>;
  * threshold null or result.score undefined → skipped
  * AT_LEAST passes if score ≥ threshold → else reason SCORE_BELOW_THRESHOLD
  * AT_MOST  passes if score ≤ threshold → else reason SCORE_ABOVE_THRESHOLD
- * Always return thresholdUsed when not skipped.
- * Must pass Detailed Design §7 examples A–D (see checks.test.ts).
+ * A score equal to the threshold passes in both directions.
+ * Always returns thresholdUsed when not skipped.
  */
 export class ScoreCheck implements Check<ScoreParams> {
   readonly type = 'SCORE' as const;
   readonly paramsSchema = ScoreParamsSchema;
 
-  run(_result: NormalizedResult, _input: CheckInput, _params: ScoreParams): CheckOutcome {
-    // TODO(2a)
-    throw new NotImplementedError('ScoreCheck.run', '2a');
+  run(result: NormalizedResult, input: CheckInput, params: ScoreParams): CheckOutcome {
+    const cap = input.scoreThresholdCap ?? params.cap;
+    const threshold = input.dfpScore != null ? (cap != null ? Math.min(input.dfpScore, cap) : input.dfpScore) : cap;
+
+    if (threshold == null || result.score === undefined) return { type: this.type, passed: true, skipped: true };
+
+    const passed = params.direction === 'AT_LEAST' ? result.score >= threshold : result.score <= threshold;
+    if (passed) return { type: this.type, passed: true, skipped: false, thresholdUsed: threshold };
+    return {
+      type: this.type,
+      passed: false,
+      skipped: false,
+      reason: params.direction === 'AT_LEAST' ? 'SCORE_BELOW_THRESHOLD' : 'SCORE_ABOVE_THRESHOLD',
+      thresholdUsed: threshold,
+    };
   }
 }

@@ -40,7 +40,7 @@ JOIN (
   UNION ALL SELECT 'research_defender', 'SURVEY', 'SCORE',   '{"direction":"AT_MOST","cap":null}', 2
   UNION ALL SELECT 'research_defender', 'SURVEY', 'COUNTRY', '{"when":"GEO_LOCK_ONLY"}', 3
   UNION ALL SELECT 'verisoul', 'SURVEY',       'SCORE',   '{"direction":"AT_LEAST","cap":75}', 1
-  UNION ALL SELECT 'verisoul', 'REGISTRATION', 'VERDICT', '{"allowedFlags":["vpn","location_spoofing"],"requireCountryMatch":true}', 1
+  UNION ALL SELECT 'verisoul', 'REGISTRATION', 'VERDICT', '{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}', 1
 ) c ON c.code = p.code;
 
 -- Default policies (ZZ). Soft-launch markets get their own rows later.

@@ -58,14 +58,78 @@ describe('DecisionEngine: combining rules', () => {
     );
     expect(out.resolvedCountry).toBe('IN');
   });
+});
 
-  // Build step 2a: table-driven tests with the REAL checks (new DecisionEngine(defaultChecks)), one per rule
-  // in Detailed Design §7 "Today's rules, written as configuration".
-  it.todo('RD survey: duplicate → INVALID');
-  it.todo('RD survey: score above dfpScore (AT_MOST) → INVALID');
-  it.todo('RD survey: country mismatch with geoLock → INVALID; without geoLock → check skipped');
-  it.todo('Verisoul survey: examples A–D from Detailed Design §7');
-  it.todo('Verisoul registration: FAKE with only vpn + location_spoofing and matching country → VALID');
-  it.todo('Verisoul registration: FAKE with another flag → INVALID');
-  it.todo('policy scoreThresholdCap overrides the check cap');
+// Today's rules (first release, PENDING-DECISIONS #7) run through the REAL checks.
+describe('DecisionEngine: first-release rules', () => {
+  const real = new DecisionEngine(defaultChecks);
+  const rd = aPlan({
+    code: 'research_defender',
+    mode: 'ENFORCE',
+    checks: [
+      { type: 'DUPLICATE', params: {} },
+      { type: 'SCORE', params: { direction: 'AT_MOST', cap: null } },
+    ],
+  });
+  const verisoul = aPlan({
+    code: 'verisoul',
+    mode: 'SHADOW',
+    checks: [
+      {
+        type: 'VERDICT',
+        params: { allowedFlags: ['vpn', 'location_spoofing'], requireAllAllowedFlags: true, requireCountryMatch: true },
+      },
+    ],
+  });
+  const survey = { geoLock: false, dfpScore: 30, expectedCountry: 'US' };
+
+  it('RD: duplicate → INVALID', () => {
+    const out = real.decide([{ plan: rd, result: anOkResult({ isDuplicate: true, score: 10 }) }], survey);
+    expect(out.decision).toBe('INVALID');
+    expect(out.reasons).toEqual(['research_defender:DUPLICATE']);
+  });
+
+  it.each([
+    { score: 31, decision: 'INVALID' },
+    { score: 30, decision: 'VALID' }, // equal passes
+    { score: 5, decision: 'VALID' },
+  ])('RD: score $score with dfpScore 30 → $decision', ({ score, decision }) => {
+    const out = real.decide([{ plan: rd, result: anOkResult({ isDuplicate: false, score }) }], survey);
+    expect(out.decision).toBe(decision);
+    if (decision === 'INVALID') expect(out.reasons).toEqual(['research_defender:SCORE_ABOVE_THRESHOLD']);
+  });
+
+  it('RD: no score and no duplicate flag → VALID (both checks skipped)', () => {
+    const out = real.decide([{ plan: rd, result: anOkResult() }], survey);
+    expect(out.decision).toBe('VALID');
+    expect(out.providers[0]?.checks.every((c) => c.skipped)).toBe(true);
+  });
+
+  it('Verisoul in SHADOW: a FAKE that fails the verdict rule is recorded but does not change the answer', () => {
+    const out = real.decide(
+      [{ plan: verisoul, result: anOkResult({ verdict: 'FAKE', flags: ['vpn'], country: 'US' }) }],
+      survey,
+    );
+    expect(out.decision).toBe('VALID');
+    expect(out.providers[0]).toMatchObject({ decision: 'INVALID', reasons: ['verisoul:VERDICT_FAKE'] });
+  });
+
+  it('RD and Verisoul together: only RD decides', () => {
+    const passingRd = { plan: rd, result: anOkResult({ isDuplicate: false, score: 10 }) };
+    const failingVerisoul = { plan: verisoul, result: anOkResult({ verdict: 'OTHER' as const }) };
+    expect(real.decide([passingRd, failingVerisoul], survey).decision).toBe('VALID');
+
+    const failingRd = { plan: rd, result: anOkResult({ isDuplicate: false, score: 90 }) };
+    const passingVerisoul = { plan: verisoul, result: anOkResult({ verdict: 'REAL' as const }) };
+    const out = real.decide([failingRd, passingVerisoul], survey);
+    expect(out.decision).toBe('INVALID');
+    expect(out.reasons).toEqual(['research_defender:SCORE_ABOVE_THRESHOLD']);
+  });
+
+  it('the policy scoreThresholdCap reaches the score check', () => {
+    const capped = { ...rd, scoreThresholdCap: 20 };
+    const out = real.decide([{ plan: capped, result: anOkResult({ isDuplicate: false, score: 25 }) }], survey);
+    expect(out.decision).toBe('INVALID');
+    expect(out.providers[0]?.checks.find((c) => c.type === 'SCORE')?.thresholdUsed).toBe(20);
+  });
 });

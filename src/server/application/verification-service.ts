@@ -46,18 +46,8 @@ export class VerificationService {
     // 1. Which providers run here, and how
     const policy = await this.deps.policy.resolve(requester, input.market);
 
-    // 2. Gate: token first (so no quota is spent without one), then rate limit
-    const skipped: ProviderExecution[] = [];
-    const callable: ProviderPlan[] = [];
-    for (const plan of policy.plans) {
-      if (!input.tokens[plan.code]) {
-        skipped.push({ plan, result: skippedResult('NO_TOKEN') });
-      } else if (plan.rateLimits.length > 0 && !(await this.consume(plan, log))) {
-        skipped.push({ plan, result: skippedResult('RATE_LIMITED') });
-      } else {
-        callable.push(plan);
-      }
-    }
+    // 2. Gate: which providers to call, which to skip
+    const { skipped, callable } = await this.fetchPlans(policy.plans, input.tokens, log);
 
     // 3. Call the rest in parallel
     const called = await this.deps.orchestrator.run(callable, (plan) => this.contextFor(plan, publicId, input));
@@ -65,6 +55,7 @@ export class VerificationService {
     // 4. Decide (keep policy order so responses are stable)
     const order = new Map(policy.plans.map((p, i) => [p.code, i]));
     const executions = [...called, ...skipped].sort((a, b) => order.get(a.plan.code)! - order.get(b.plan.code)!);
+    
     const outcome = this.deps.engine.decide(executions, {
       dfpScore: input.dfpScore,
       expectedCountry: input.expectedCountry,
@@ -97,6 +88,30 @@ export class VerificationService {
 
   async getById(publicId: string, requester: Requester): Promise<VerificationRecord | null> {
     return this.deps.repo.findByPublicId(publicId, requester.id);
+  }
+
+  /**
+   * Splits the policy's plans into providers to call and providers to skip.
+   * Token first (so no quota is spent without one), then the rate limit. Runs one plan at a time,
+   * so quota is only consumed for providers that will really be called.
+   */
+  private async fetchPlans(
+    plans: ProviderPlan[],
+    tokens: Record<string, string>,
+    log: Logger,
+  ): Promise<{ skipped: ProviderExecution[]; callable: ProviderPlan[] }> {
+    const skipped: ProviderExecution[] = [];
+    const callable: ProviderPlan[] = [];
+    for (const plan of plans) {
+      if (!tokens[plan.code]) {
+        skipped.push({ plan, result: skippedResult('NO_TOKEN') });
+      } else if (plan.rateLimits.length > 0 && !(await this.consume(plan, log))) {
+        skipped.push({ plan, result: skippedResult('RATE_LIMITED') });
+      } else {
+        callable.push(plan);
+      }
+    }
+    return { skipped, callable };
   }
 
   /** A rate-limiter failure skips the provider rather than failing the request. */

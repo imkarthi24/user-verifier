@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { NotImplementedError } from '../../../shared/errors';
 import type { CheckInput, CheckOutcome, NormalizedResult } from '../../types';
 import type { Check } from './check';
 
@@ -16,8 +15,13 @@ export class CountryCheck implements Check<CountryParams> {
   readonly type = 'COUNTRY' as const;
   readonly paramsSchema = CountryParamsSchema;
 
-  run(_result: NormalizedResult, _input: CheckInput, _params: CountryParams): CheckOutcome {
-    // TODO(2a)
-    throw new NotImplementedError('CountryCheck.run', '2a');
+  run(result: NormalizedResult, input: CheckInput, params: CountryParams): CheckOutcome {
+    if (!result.country || !input.expectedCountry || (params.when === 'GEO_LOCK_ONLY' && !input.geoLock)) {
+      return { type: this.type, passed: true, skipped: true };
+    }
+    if (result.country.toUpperCase() === input.expectedCountry.toUpperCase()) {
+      return { type: this.type, passed: true, skipped: false };
+    }
+    return { type: this.type, passed: false, skipped: false, reason: 'COUNTRY_MISMATCH' };
   }
 }

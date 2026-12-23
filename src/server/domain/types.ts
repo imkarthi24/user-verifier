@@ -99,7 +99,7 @@ export interface NormalizedResult {
   score?: number; // 0–100
   country?: string; // ISO-2; undefined = unknown (adapters map 'WW' / '' to undefined)
   isDuplicate?: boolean;
-  verdict?: 'REAL' | 'FAKE';
+  verdict?: 'REAL' | 'FAKE' | 'OTHER'; // OTHER = a value the adapter didn't recognise (fails VerdictCheck)
   flags: string[];
   httpStatus?: number;
   attemptCount: number;
