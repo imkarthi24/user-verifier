@@ -1,6 +1,6 @@
 import type { PolicyService } from '../domain/policy/policy-service';
-import type { ClientAsset } from '../domain/providers/verifier';
-import type { VerifierRegistry } from '../domain/providers/verifier-registry';
+import type { ClientAsset } from '../domain/verifier/verifier';
+import type { VerifierRegistry } from '../domain/verifier/verifier-registry';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
 import type { ConfigRepository } from '../repositories/config-repository';
 import { NotImplementedError } from '../shared/errors';

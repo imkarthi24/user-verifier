@@ -1,5 +1,5 @@
 import type { NormalizedResult, VerifyContext } from '../../types';
-import type { ClientAsset, Verifier, VerifyOptions } from '../verifier';
+import type { ClientAsset, Verifier, VerifyOptions } from '../../verifier/verifier';
 
 type Behaviour = Partial<NormalizedResult> | ((ctx: VerifyContext) => NormalizedResult | Promise<NormalizedResult>);
 

@@ -1,6 +1,6 @@
 import type { Logger } from '../../logging/logger';
-import { errorResult } from '../providers/results';
-import type { VerifierRegistry } from '../providers/verifier-registry';
+import { errorResult } from '../verifier/results';
+import type { VerifierRegistry } from '../verifier/verifier-registry';
 import type { ProviderExecution, ProviderPlan, VerifyContext } from '../types';
 
 /** Calls the allowed providers in parallel. The wait is the slowest provider, not the sum. */

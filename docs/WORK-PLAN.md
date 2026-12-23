@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-23):** Phase 1 is done. In Phase 2, task 2a (checks) is done; 2b and 2c are next. The verification flow redesign ([CLIENT-SDK.md](CLIENT-SDK.md)) mainly affects Phase 4; Phase 2 is unaffected.
+> **Where we are (2026-12-23):** Phase 1 is done. In Phase 2, tasks 2a (checks) and 2b (calling a vendor safely) are done; 2c is next. The verification flow redesign ([CLIENT-SDK.md](CLIENT-SDK.md)) mainly affects Phase 4; Phase 2 is unaffected.
 
 ---
 
@@ -90,14 +90,14 @@ What's in place:
 
 This is the most important test suite in the project: a wrong check either blocks real people or lets fraud through.
 
-### 2b: Calling a vendor safely
+### 2b: Calling a vendor safely (done)
 
 **Build:**
 - `BaseVerifier.verify()`: timeout, retry, mapping the response, never throws.
 - `CircuitBreaker`: rolling window, open, half-open.
 - `FetchHttpClient`: `fetch` with an abort signal and JSON parsing.
 
-**Files:** `src/server/domain/providers/base-verifier.ts`, `circuit-breaker.ts`, `src/server/clients/http-client.ts`, and their tests
+**Files:** `src/server/domain/verifier/base-verifier.ts`, `circuit-breaker.ts`, `src/server/clients/http-client.ts`, and their tests
 
 **Done when:**
 - Tests cover: success; a timeout; a 5xx then success on retry; a 4xx with no retry; `mapResponse` throwing; an open breaker giving `SKIPPED / CIRCUIT_OPEN`.

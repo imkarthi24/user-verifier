@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { silentLogger } from '../../logging/logger';
 import { aPlan } from '../../testing/builders';
 import { FakeVerifier } from '../providers/fake/fake-verifier';
-import { VerifierRegistry } from '../providers/verifier-registry';
+import { VerifierRegistry } from '../verifier/verifier-registry';
 import { Orchestrator } from './orchestrator';
 
 const ctx = () => ({ publicId: 'X' });

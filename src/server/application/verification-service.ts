@@ -1,7 +1,7 @@
 import type { DecisionEngine } from '../domain/decision/decision-engine';
 import type { Orchestrator } from '../domain/orchestrator/orchestrator';
 import type { PolicyService } from '../domain/policy/policy-service';
-import { skippedResult } from '../domain/providers/results';
+import { skippedResult } from '../domain/verifier/results';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
 import type {
   DecisionOutcome,

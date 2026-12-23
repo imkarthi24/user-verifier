@@ -5,7 +5,7 @@ import { defaultChecks } from '../domain/decision/checks/default-checks';
 import { DecisionEngine } from '../domain/decision/decision-engine';
 import { Orchestrator } from '../domain/orchestrator/orchestrator';
 import { FakeVerifier } from '../domain/providers/fake/fake-verifier';
-import { VerifierRegistry } from '../domain/providers/verifier-registry';
+import { VerifierRegistry } from '../domain/verifier/verifier-registry';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
 import type { ProviderPlan, VerificationRecordToSave } from '../domain/types';
 import { FakeClock } from '../shared/clock';

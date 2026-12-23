@@ -132,8 +132,9 @@ src/server/
   domain/                 Business rules. No SQL, no HTTP framework.
     policy/               PolicyService
     orchestrator/         Orchestrator (parallel provider calls)
-    providers/            Verifier interface, BaseVerifier, CircuitBreaker, VerifierRegistry,
-                          one folder per vendor adapter, FakeVerifier for tests
+    verifier/             Shared by every provider: Verifier interface, BaseVerifier,
+                          CircuitBreaker, VerifierRegistry, timeout and error helpers
+    providers/            One folder per vendor adapter, plus FakeVerifier for tests
     decision/             DecisionEngine, checks/ (the 4 checks + defaultChecks map)
     ratelimit/            RateLimiter interface
     types.ts              The shared types every class codes against

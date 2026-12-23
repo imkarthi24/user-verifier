@@ -1,8 +1,8 @@
 import type { ResearchDefenderConfig } from '../../../config/env';
 import { NotImplementedError } from '../../../shared/errors';
 import type { VerifyContext } from '../../types';
-import { type ApiCallResult, BaseVerifier, type BaseVerifierDeps, type MappedFields } from '../base-verifier';
-import type { ClientAsset } from '../verifier';
+import { type ApiCallResult, BaseVerifier, type BaseVerifierDeps, type MappedFields } from '../../verifier/base-verifier';
+import type { ClientAsset } from '../../verifier/verifier';
 
 /**
  * Research Defender adapter: API call + mapping ONLY. Spec: docs/CLASS-ARCHITECTURE.md §4.3 (Adapters).

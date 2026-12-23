@@ -42,7 +42,7 @@ Startup refuses to run if the env is invalid, the DB is unreachable, or an activ
 ```
 src/app/api/            HTTP routes only (thin; ≤ ~20 lines each)
 src/server/application/ VerificationService (the pipeline), auth, client config, request schema
-src/server/domain/      Policy, Orchestrator, providers (BaseVerifier + adapters), DecisionEngine + checks
+src/server/domain/      Policy, Orchestrator, verifier (BaseVerifier, circuit breaker), providers (adapters), DecisionEngine + checks
 src/server/repositories/ ConfigRepository, VerificationRepository, MySqlRateLimiter: ALL SQL lives here
 src/server/db/          mysql2 pool + withTransaction
 src/server/clients/     HttpClient (outbound calls to vendors)

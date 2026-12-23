@@ -282,7 +282,7 @@ run(plans: ProviderPlan[], ctx: (plan) => VerifyContext): Promise<ProviderExecut
 - No overall timeout of its own: each provider's timeout × (1 + retries) bounds it.
 - **Test:** runs in parallel (2 fake providers × 100 ms ≈ 100 ms total); a rejecting verifier becomes an ERROR result.
 
-#### `VerifierRegistry`: `providers/verifier-registry.ts`
+#### `VerifierRegistry`: `verifier/verifier-registry.ts`
 ```ts
 register(verifier: Verifier): void          // throws on duplicate code
 get(code: string): Verifier                  // throws on unknown code (= startup bug)
@@ -290,7 +290,7 @@ assertCovers(activeProviderCodes: string[]): void   // called at startup
 ```
 - At startup, `container.ts` registers every adapter, then calls `assertCovers()` with the active `providers.code` values from the DB. An active provider without an adapter **stops the app from starting**.
 
-#### `Verifier` (interface): `providers/verifier.ts`
+#### `Verifier` (interface): `verifier/verifier.ts`
 ```ts
 interface Verifier {
   readonly code: string;               // = providers.code
@@ -300,7 +300,7 @@ interface Verifier {
 interface ClientAsset { src: string; loadOrder: number; required: boolean; init: Record<string, unknown> }
 ```
 
-#### `BaseVerifier` (abstract): `providers/base-verifier.ts`. Template method.
+#### `BaseVerifier` (abstract): `verifier/base-verifier.ts`. Template method.
 ```ts
 abstract class BaseVerifier implements Verifier {
   constructor(protected http: HttpClient, protected breaker: CircuitBreaker, protected clock: Clock, protected log: Logger)
@@ -320,11 +320,11 @@ abstract class BaseVerifier implements Verifier {
 1. `breaker.canCall()` is false → return `SKIPPED / CIRCUIT_OPEN` immediately.
 2. Attempt loop (`1 + maxRetries`): an `AbortController` with `timeoutMs` calls `callApi`. On a retryable error, wait 300 ms and try again.
 3. Success → `mapResponse(body)` → `status: OK`. **If `mapResponse` throws** (unexpected vendor shape) → `ERROR`, with the body kept in `raw` for debugging.
-4. Failure → `TIMEOUT` (aborted) or `ERROR`. Records `httpStatus`, `attemptCount`, `latencyMs`, `errorMessage`.
-5. `breaker.record(success)`. Logs one line per call with provider, status, latency and attempts.
+4. Failure → `TIMEOUT` (our timeout fired) or `ERROR`; the last attempt decides. Records `httpStatus`, `attemptCount`, `latencyMs`, `errorMessage`.
+5. `breaker.record(vendorHealthy)`, once per `verify()`. Only a timeout, a network error, a 5xx or a 429 counts as a failure, whatever `isRetryable` says. A 4xx or an unexpected body means the vendor is up: if those counted, users sending bad tokens could open the breaker, and fail-open would let everyone through. Logs one line per call with provider, status, latency and attempts.
 6. **It never throws.**
 
-#### `CircuitBreaker`: `providers/circuit-breaker.ts`
+#### `CircuitBreaker`: `verifier/circuit-breaker.ts`
 ```ts
 constructor(opts: { windowMs: 30_000; failureRatio: 0.5; minCalls: 20; openMs: 30_000 }, clock: Clock)
 canCall(): boolean
@@ -334,6 +334,7 @@ record(success: boolean): void
 - **Open** for 30 s → **half-open**: one trial call is allowed. Success → closed; failure → open again.
 - One instance per provider, in memory, per process. Different instances may disagree; that's acceptable.
 - `minCalls` stops 1 failure out of 1 call from opening the breaker.
+- Every `canCall()` that returns true must be followed by one `record()`; `BaseVerifier` guarantees it. Results that arrive while the breaker is open are ignored.
 - **Test** with a fake clock: every state transition.
 
 #### Adapters: `providers/verisoul/verisoul-verifier.ts`, `providers/research-defender/research-defender-verifier.ts`
@@ -555,8 +556,10 @@ src/
 │  │  ├─ policy/policy-service.ts
 │  │  ├─ ratelimit/rate-limiter.ts           interface only
 │  │  ├─ orchestrator/orchestrator.ts
-│  │  ├─ providers/
-│  │  │  ├─ verifier.ts · base-verifier.ts · circuit-breaker.ts · verifier-registry.ts
+│  │  ├─ verifier/                            shared by every provider
+│  │  │  ├─ verifier.ts · verifier-registry.ts · base-verifier.ts
+│  │  │  └─ circuit-breaker.ts · with-timeout.ts · failures.ts · results.ts
+│  │  ├─ providers/                           one folder per vendor, nothing else
 │  │  │  ├─ verisoul/            verisoul-verifier.ts · types.ts · __fixtures__/ · verisoul-verifier.test.ts
 │  │  │  ├─ research-defender/   research-defender-verifier.ts · types.ts · __fixtures__/ · *.test.ts
 │  │  │  └─ fake/fake-verifier.ts            configurable result/latency, for tests + local dev
@@ -601,7 +604,7 @@ Phases and tasks use one numbering, the same as the task labels in each stub's `
 |---|---|---|
 | 1 | `types.ts`, `Verifier`, `Check`, `RateLimiter` interfaces, `errors.ts`, `container.ts`, `FakeVerifier`, route + `VerificationService` wired end to end (**done**) | — |
 | 2a | The 4 checks + table-driven tests of the real rules (the `DecisionEngine` combining logic was done in task 1) | 1 |
-| 2b | `BaseVerifier` + `CircuitBreaker` + `HttpClient` + tests | 1 |
+| 2b | `BaseVerifier` + `CircuitBreaker` + `HttpClient` + tests (**done**) | 1 |
 | 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator` | 1 |
 | 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FakeVerifier } from './fake/fake-verifier';
+import { FakeVerifier } from '../providers/fake/fake-verifier';
 import { VerifierRegistry } from './verifier-registry';
 
 describe('VerifierRegistry', () => {

@@ -10,7 +10,7 @@ Open decisions, and decisions made recently with their outcome. Each entry says 
 | 6 | [Questions for callers, vendors and Azure](#6-questions-for-callers-vendors-and-azure) | **High** | Tasks 3a, 3b, 5a; Phase 6 |
 | 8 | [Old reporting tables and other RD flows](#8-old-reporting-tables-and-other-rd-flows) | Medium | Phase 6 (rollout) |
 | 3 | [Unknown market: 400 or use `ZZ`](#3-unknown-market-400-or-use-zz) | Medium | Task 2c |
-| 5 | [Smaller simplifications](#5-smaller-simplifications) | Low | Task 2b |
+| 5 | [Smaller simplifications](#5-smaller-simplifications) | Low | Nothing |
 
 ## Decided
 
@@ -63,7 +63,7 @@ An unknown or inactive market returns 400 from `POST /v1/verifications`. With th
 
 ## 5. Smaller simplifications
 
-- Replace the rolling-window `CircuitBreaker` with a simpler "N failures in a row" version.
+- Replace the rolling-window `CircuitBreaker` with a simpler "N failures in a row" version. (Task 2b built the rolling window as specified; swapping it later only touches `circuit-breaker.ts` and its tests.)
 - Lower the default provider timeout to 3000 ms.
 - Drop `providers.on_error` (only VALID should ever be used, so fail-open could be hard-coded).
 
