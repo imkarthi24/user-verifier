@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { Check } from '../domain/decision/checks/check';
-import { CheckRegistry } from '../domain/decision/check-registry';
+import { defaultChecks } from '../domain/decision/checks/default-checks';
 import { DecisionEngine } from '../domain/decision/decision-engine';
 import { Orchestrator } from '../domain/orchestrator/orchestrator';
 import { FakeVerifier } from '../domain/providers/fake/fake-verifier';
@@ -46,7 +46,7 @@ function setup(opts: {
     policy: { resolve: vi.fn(async () => aPolicy(opts.plans)) },
     rateLimiter,
     orchestrator: new Orchestrator(registry, silentLogger),
-    engine: new DecisionEngine(new CheckRegistry([minScoreCheck])),
+    engine: new DecisionEngine({ ...defaultChecks, SCORE: minScoreCheck }),
     repo: {
       save: vi.fn(async (r: VerificationRecordToSave) => {
         if (opts.saveFails) throw new Error('db down');

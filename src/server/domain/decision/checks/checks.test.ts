@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CountryCheck } from './country-check';
+import { defaultChecks } from './default-checks';
 import { DuplicateCheck } from './duplicate-check';
 import { ScoreCheck } from './score-check';
 import { VerdictCheck } from './verdict-check';
@@ -8,6 +9,12 @@ import { VerdictCheck } from './verdict-check';
  * Build step 2a. Replace each it.todo with a real test (table-driven with it.each where it helps).
  * The param schemas are already implemented, and those tests pass.
  */
+
+describe('defaultChecks', () => {
+  it('files every check under its own type (catches SCORE: new CountryCheck())', () => {
+    for (const [key, check] of Object.entries(defaultChecks)) expect(check.type).toBe(key);
+  });
+});
 
 describe('param schemas (seed values must validate)', () => {
   it('accepts every params value in db/seed.sql', () => {

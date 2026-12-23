@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { aPlan, anOkResult } from '../../testing/builders';
 import type { Check } from './checks/check';
-import { CheckRegistry } from './check-registry';
+import { defaultChecks } from './checks/default-checks';
 import { DecisionEngine } from './decision-engine';
 
 // Stand-in check so the engine's combining rules can be tested independently of the real checks.
@@ -11,7 +11,7 @@ const alwaysFails: Check<Record<string, never>> = {
   paramsSchema: z.object({}).strict(),
   run: () => ({ type: 'DUPLICATE', passed: false, skipped: false, reason: 'DUPLICATE' }),
 };
-const engine = new DecisionEngine(new CheckRegistry([alwaysFails]));
+const engine = new DecisionEngine({ ...defaultChecks, DUPLICATE: alwaysFails });
 const failing = [{ type: 'DUPLICATE' as const, params: {} }];
 const input = { geoLock: false };
 
@@ -59,7 +59,7 @@ describe('DecisionEngine: combining rules', () => {
     expect(out.resolvedCountry).toBe('IN');
   });
 
-  // Build step 2a: table-driven tests with the REAL checks (CheckRegistry.defaultChecks()), one per rule
+  // Build step 2a: table-driven tests with the REAL checks (new DecisionEngine(defaultChecks)), one per rule
   // in Detailed Design §7 "Today's rules, written as configuration".
   it.todo('RD survey: duplicate → INVALID');
   it.todo('RD survey: score above dfpScore (AT_MOST) → INVALID');

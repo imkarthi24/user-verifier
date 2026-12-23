@@ -3,7 +3,6 @@ import { getEnv } from '../config/env';
 
 /**
  * One mysql2 pool for the whole process. Plain SQL, no ORM.
- * Rules (docs/CLASS-ARCHITECTURE.md §4.4):
  *   1. Always use ? placeholders. Never build SQL by concatenating strings.
  *   2. SQL only lives in src/server/repositories/.
  *   3. Work that must share a connection goes through withTransaction().

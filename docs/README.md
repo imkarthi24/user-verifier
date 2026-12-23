@@ -138,7 +138,7 @@ src/server/
     orchestrator/         Orchestrator (parallel provider calls)
     providers/            Verifier interface, BaseVerifier, CircuitBreaker, VerifierRegistry,
                           one folder per vendor adapter, FakeVerifier for tests
-    decision/             DecisionEngine, CheckRegistry, checks/
+    decision/             DecisionEngine, checks/ (the 4 checks + defaultChecks map)
     ratelimit/            RateLimiter interface
     types.ts              The shared types every class codes against
   repositories/           ALL SQL: ConfigRepository, VerificationRepository, MySqlRateLimiter
@@ -164,7 +164,8 @@ tests/                    API and integration tests (unit tests sit next to thei
 |---|---|---|
 | Adapter | `providers/<vendor>/` | Each vendor's API is translated into `NormalizedResult`; nothing else knows vendor field names. |
 | Template method | `BaseVerifier.verify()` | Timeout, retry, circuit breaker, logging and error handling are written once. Adapters only write `callApi` and `mapResponse`. |
-| Registry | `VerifierRegistry`, `CheckRegistry` | Look up an adapter or check by code. Startup fails if an active provider has no adapter. |
+| Registry | `VerifierRegistry` | Look up an adapter by provider code. Startup fails if an active provider has no adapter. |
+| Typed map | `defaultChecks` (`Record<CheckType, Check>`) | Look up a check by its `check_type`. A check type with no class is a compile error. |
 | Config-driven checks | `provider_checks` table + `checks/` | A rule change is a DB update, not a code change. Params are validated with zod. |
 | Circuit breaker | `CircuitBreaker`, one per provider | A dead vendor is skipped for 30 s instead of costing a full timeout on every request. |
 

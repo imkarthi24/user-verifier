@@ -1,5 +1,5 @@
 import type { CheckInput, DecisionOutcome, ProviderDecision, ProviderExecution } from '../types';
-import type { CheckRegistry } from './check-registry';
+import type { CheckMap } from './checks/check';
 
 /**
  * Turns provider results into VALID / INVALID. PURE: no I/O, no clock.
@@ -11,7 +11,7 @@ import type { CheckRegistry } from './check-registry';
  * Final: INVALID if ANY ENFORCE provider is INVALID. SHADOW providers never change the answer.
  */
 export class DecisionEngine {
-  constructor(private readonly checks: Pick<CheckRegistry, 'get'>) {}
+  constructor(private readonly checks: CheckMap) {}
 
   decide(executions: ProviderExecution[], input: Omit<CheckInput, 'scoreThresholdCap'>): DecisionOutcome {
     const providers = executions.map((execution) => this.decideProvider(execution, input));
@@ -41,7 +41,7 @@ export class DecisionEngine {
     }
 
     const checkInput: CheckInput = { ...input, scoreThresholdCap: plan.scoreThresholdCap };
-    const checks = plan.checks.map((config) => this.checks.get(config.type).run(result, checkInput, config.params));
+    const checks = plan.checks.map((config) => this.checks[config.type].run(result, checkInput, config.params));
     const failed = checks.filter((c) => !c.skipped && !c.passed);
 
     return {

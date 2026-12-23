@@ -1,7 +1,7 @@
 import { ApiKeyAuthenticator } from './application/api-key-authenticator';
 import { ClientConfigService } from './application/client-config-service';
 import { VerificationService } from './application/verification-service';
-import { CheckRegistry } from './domain/decision/check-registry';
+import { defaultChecks } from './domain/decision/checks/default-checks';
 import { DecisionEngine } from './domain/decision/decision-engine';
 import { Orchestrator } from './domain/orchestrator/orchestrator';
 import { PolicyService } from './domain/policy/policy-service';
@@ -49,6 +49,7 @@ export function buildContainer(): Container {
     clock,
     log: log.child({ provider: code }),
   });
+  
   const providerConfig = getProviderConfig();
   const registry = new VerifierRegistry();
   if (providerConfig.verisoul) {
@@ -61,7 +62,7 @@ export function buildContainer(): Container {
 
   // --- config + policy
   const configRepo = new ConfigRepository(pool);
-  const checks = CheckRegistry.defaultChecks();
+  const checks = defaultChecks;
   const policy = new PolicyService({ repo: configRepo, checks, cache: new TtlCache(30_000, clock), log });
   const rateLimiter = new MySqlRateLimiter(pool, clock, log);
 

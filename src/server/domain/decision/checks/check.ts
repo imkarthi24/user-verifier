@@ -11,3 +11,6 @@ export interface Check<P> {
   readonly paramsSchema: z.ZodType<P>;
   run(result: NormalizedResult, input: CheckInput, params: P): CheckOutcome;
 }
+
+/** One check per CheckType. The real map is defaultChecks; tests swap entries for fakes. */
+export type CheckMap = Readonly<Record<CheckType, Check<unknown>>>;

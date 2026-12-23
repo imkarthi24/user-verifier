@@ -33,7 +33,7 @@ Language: TypeScript (strict). Runtime: Next.js App Router, Node runtime, long-r
 1. Nothing under `src/server/**` imports from `next`. Routes depend on the server code, never the other way around.
 2. **Only `db/` and `repositories/` may import `mysql2`, and SQL lives only in `repositories/`.** Domain classes also may not import the pool; they get data through repositories passed into their constructor.
 3. Every class gets its dependencies **through the constructor**. `container.ts` is the only place that creates them. There is no DI framework: it's plain `new`.
-4. Adapters are imported only by `container.ts` (to register them). Checks are imported only by the DecisionEngine's check registry.
+4. Adapters are imported only by `container.ts` (to register them). Checks are imported only by `checks/default-checks.ts` (the `CheckType` → check map) and their own tests.
 
 ---
 
@@ -354,7 +354,7 @@ Rules:
 
 #### `DecisionEngine`: `decision/decision-engine.ts`
 ```ts
-constructor(checks: CheckRegistry)        // Map<CheckType, Check>
+constructor(checks: CheckMap)             // Readonly<Record<CheckType, Check>>: defaultChecks, or fakes in tests
 decide(executions: ProviderExecution[], input: Omit<CheckInput, 'scoreThresholdCap'>): DecisionOutcome
 ```
 For each provider:
@@ -380,7 +380,20 @@ interface Check<P> {
 | `DuplicateCheck` | `{}` | Skipped if `isDuplicate` is undefined; fails if true | `DUPLICATE` |
 | `VerdictCheck` | `{allowedFlags:string[], requireCountryMatch:boolean}` | Skipped if the verdict is undefined. Passes if `REAL`. If `FAKE`, it passes only when the flags are non-empty **and** all are in `allowedFlags` **and** (if `requireCountryMatch`) the country is known and equals `expectedCountry`. | `VERDICT_FAKE` |
 
-A new check means one new class, one line in `CheckRegistry`, and one value added to the `check_type` ENUM.
+The checks are wired up by a typed object, not a registry class:
+
+```ts
+// checks/check.ts
+export type CheckMap = Readonly<Record<CheckType, Check<unknown>>>;
+
+// checks/default-checks.ts
+export const defaultChecks: CheckMap = {
+  SCORE: new ScoreCheck(), COUNTRY: new CountryCheck(), DUPLICATE: new DuplicateCheck(), VERDICT: new VerdictCheck(),
+};
+```
+The engine runs `checks[config.type].run(...)`; PolicyService validates params with `checks[type].paramsSchema`. Because it is a `Record<CheckType, …>`, **TypeScript refuses to compile if a check type has no entry**. A test checks each entry sits under its own type. Tests swap in fakes with `{ ...defaultChecks, SCORE: fake }`.
+
+A new check means one new class, one line in `defaultChecks`, and one value added to `CheckType` and the `check_type` ENUM.
 
 ### 4.4 Infrastructure: `repositories/`, `db/`, `clients/`, `config/`, `logging/`
 
@@ -468,7 +481,7 @@ export function buildContainer(): Container {
   const registry = new VerifierRegistry();
   registry.register(new VerisoulVerifier(http, new CircuitBreaker(BREAKER_DEFAULTS, clock), clock, log));
   registry.register(new ResearchDefenderVerifier(http, new CircuitBreaker(BREAKER_DEFAULTS, clock), clock, log));
-  // ... PolicyService, MySqlRateLimiter, Orchestrator, DecisionEngine(new CheckRegistry([...])), services
+  // ... PolicyService, MySqlRateLimiter, Orchestrator, DecisionEngine(defaultChecks), services
 }
 export function getContainer(): Container { return (container ??= buildContainer()); }  // module-level, NOT globalThis
 ```
@@ -546,8 +559,8 @@ src/
 │  │  │  ├─ research-defender/   research-defender-verifier.ts · types.ts · __fixtures__/ · *.test.ts
 │  │  │  └─ fake/fake-verifier.ts            configurable result/latency, for tests + local dev
 │  │  └─ decision/
-│  │     ├─ decision-engine.ts · check-registry.ts
-│  │     └─ checks/  check.ts · score-check.ts · country-check.ts · duplicate-check.ts · verdict-check.ts
+│  │     ├─ decision-engine.ts
+│  │     └─ checks/  check.ts (Check, CheckMap) · default-checks.ts · score-check.ts · country-check.ts · duplicate-check.ts · verdict-check.ts
 │  ├─ repositories/  config-repository.ts · verification-repository.ts · mysql-rate-limiter.ts   (ALL SQL)
 │  ├─ db/            pool.ts
 │  ├─ clients/       http-client.ts
