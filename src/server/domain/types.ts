@@ -60,9 +60,8 @@ export interface ProviderPlan {
   timeoutMs: number;
   maxRetries: number;
   onError: Decision;
-  checks: CheckConfig[]; // for the requester's flow, in sort order
+  checks: CheckConfig[]; // from the policy, in order
   rateLimits: RateLimitConfig[]; // empty = no limit
-  scoreThresholdCap: number | null;
   policyVersion: number;
 }
 
@@ -119,7 +118,6 @@ export interface CheckInput {
   dfpScore?: number;
   expectedCountry?: string;
   geoLock: boolean;
-  scoreThresholdCap: number | null;
 }
 
 export interface CheckOutcome {

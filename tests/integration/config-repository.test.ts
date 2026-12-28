@@ -96,38 +96,31 @@ describe('ConfigRepository', () => {
     const [mine, other] = [await requester(), await requester({ code: 'IT_OTHER' })];
     const providerId = await provider('it_p', { timeout_ms: 1234, max_retries: 2, is_active: false });
     const [qq, qr] = [await country('QQ'), await country('QR')];
+    const checks = [{ type: 'SCORE', params: { direction: 'AT_LEAST', cap: 62.5 } }, { type: 'DUPLICATE', params: {} }];
     await insert('policies', {
-      requester_id: mine, country_id: qq, provider_id: providerId, mode: 'SHADOW', score_threshold_cap: 62.5, version: 3,
+      requester_id: mine, country_id: qq, provider_id: providerId, mode: 'SHADOW', checks: JSON.stringify(checks), version: 3,
     });
-    await insert('policies', { requester_id: mine, country_id: qr, provider_id: providerId, mode: 'ENFORCE' });
-    await insert('policies', { requester_id: other, country_id: qq, provider_id: providerId, mode: 'ENFORCE' });
+    await insert('policies', { requester_id: mine, country_id: qr, provider_id: providerId, mode: 'OFF', checks: '[]' });
+    await insert('policies', { requester_id: other, country_id: qq, provider_id: providerId, mode: 'OFF', checks: '[]' });
 
     expect(await repo.loadPolicyRows(mine, ['QQ', 'QX'])).toEqual([
       {
         countryIso: 'QQ', countryId: qq, providerId, providerCode: 'it_p', providerIsActive: false, mode: 'SHADOW',
-        scoreThresholdCap: 62.5, version: 3, timeoutMs: 1234, maxRetries: 2, onError: 'VALID',
+        checks, version: 3, timeoutMs: 1234, maxRetries: 2, onError: 'VALID',
       },
     ]);
     expect(await repo.loadPolicyRows(mine, ['QQ', 'QR'])).toHaveLength(2);
     expect(await repo.loadPolicyRows(mine, [])).toEqual([]);
   });
 
-  it('loadChecks: active, for the flow, in sort order, with params parsed', async () => {
-    const [a, b] = [await provider('it_a'), await provider('it_b')];
-    const check = (provider_id: number, check_type: string, sort_order: number, row: object = {}) =>
-      insert('provider_checks', { provider_id, flow: 'SURVEY', check_type, sort_order, ...row });
-    await check(a, 'COUNTRY', 2, { params: '{"when":"ALWAYS"}' });
-    await check(a, 'DUPLICATE', 1);
-    await check(a, 'SCORE', 3, { is_active: false });
-    await check(a, 'VERDICT', 4, { flow: 'REGISTRATION' });
-    await check(b, 'DUPLICATE', 1);
-
-    expect(await repo.loadChecks([a], 'SURVEY')).toEqual([
-      { providerId: a, checkType: 'DUPLICATE', params: null, sortOrder: 1 },
-      { providerId: a, checkType: 'COUNTRY', params: { when: 'ALWAYS' }, sortOrder: 2 },
-    ]);
-    expect(await repo.loadChecks([a, b], 'SURVEY')).toHaveLength(3);
-    expect(await repo.loadChecks([], 'SURVEY')).toEqual([]);
+  it('policies: the database refuses an active policy without checks, but allows it when OFF', async () => {
+    const [requester_id, provider_id, country_id] = [await requester(), await provider('it_p'), await country('QQ')];
+    const policy = { requester_id, provider_id, country_id };
+    for (const mode of ['ENFORCE', 'SHADOW']) {
+      await expect(insert('policies', { ...policy, mode, checks: '[]' })).rejects.toThrow('chk_policies_checks');
+    }
+    await expect(insert('policies', { ...policy, mode: 'OFF', checks: '{}' })).rejects.toThrow('chk_policies_checks');
+    await insert('policies', { ...policy, mode: 'OFF', checks: '[]' });
   });
 
   it('loadRateLimits: active ones only', async () => {
@@ -143,9 +136,9 @@ describe('ConfigRepository', () => {
     await conn.query("INSERT IGNORE INTO countries (iso_code, name) VALUES ('ZZ', 'Default')");
     const zz = (await repo.findCountry('ZZ'))!.id;
     const [requesterId, providerId] = [await requester(), await provider('it_p')];
-    await insert('policies', { requester_id: requesterId, country_id: zz, provider_id: providerId, mode: 'ENFORCE' });
-    await insert('provider_checks', {
-      provider_id: providerId, flow: 'SURVEY', check_type: 'SCORE', params: '{"direction":"AT_LEAST","cap":75}',
+    await insert('policies', {
+      requester_id: requesterId, country_id: zz, provider_id: providerId, mode: 'ENFORCE',
+      checks: '[{"type":"SCORE","params":{"direction":"AT_LEAST","cap":75}}]',
     });
     const policy = new PolicyService({ repo, checks: defaultChecks, cache: new TtlCache(30_000, systemClock), log: silentLogger });
 

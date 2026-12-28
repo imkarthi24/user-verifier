@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CheckRow, PolicyRow, RateLimitRow } from '../../repositories/config-repository';
+import type { PolicyRow, RateLimitRow } from '../../repositories/config-repository';
 import { silentLogger } from '../../logging/logger';
 import { FakeClock } from '../../shared/clock';
 import { UnknownMarketError } from '../../shared/errors';
 import { TtlCache } from '../../shared/ttl-cache';
 import { aRequester } from '../../testing/builders';
 import { defaultChecks } from '../decision/checks/default-checks';
-import type { Flow, ResolvedPolicy } from '../types';
+import type { ResolvedPolicy } from '../types';
 import { PolicyService } from './policy-service';
 
 const VERISOUL = 1;
@@ -27,7 +27,7 @@ function aRow(overrides: Partial<PolicyRow> = {}): PolicyRow {
     providerCode: overrides.providerId === RD ? 'research_defender' : 'verisoul',
     providerIsActive: true,
     mode: 'ENFORCE',
-    scoreThresholdCap: null,
+    checks: [{ type: 'DUPLICATE', params: {} }],
     version: 1,
     timeoutMs: 5000,
     maxRetries: 1,
@@ -41,7 +41,6 @@ describe('PolicyService.resolve', () => {
   const log = { ...silentLogger, warn: vi.fn(), error: vi.fn() };
   let clock: FakeClock;
   let policies: PolicyRow[];
-  let checks: (CheckRow & { flow: Flow })[];
   let limits: RateLimitRow[];
 
   // Filters like the SQL does, so passing the wrong arguments fails the test.
@@ -49,9 +48,6 @@ describe('PolicyService.resolve', () => {
     findCountry: vi.fn(async (iso: string) => countries[iso] ?? null),
     loadPolicyRows: vi.fn(async (_requesterId: number, isoCodes: string[]) =>
       policies.filter((p) => isoCodes.includes(p.countryIso)),
-    ),
-    loadChecks: vi.fn(async (ids: number[], flow: Flow) =>
-      checks.filter((c) => ids.includes(c.providerId) && c.flow === flow),
     ),
     loadRateLimits: vi.fn(async (ids: number[]) => limits.filter((l) => ids.includes(l.providerId))),
   };
@@ -61,18 +57,16 @@ describe('PolicyService.resolve', () => {
     vi.clearAllMocks();
     clock = new FakeClock();
     policies = [aRow()];
-    checks = [];
     limits = [];
     service = new PolicyService({ repo, checks: defaultChecks, cache: new TtlCache<ResolvedPolicy>(30_000, clock), log });
   });
 
-  it('builds the full plan: settings, checks for the flow in order, and rate limits', async () => {
-    policies = [aRow({ scoreThresholdCap: 70, version: 4 })];
-    checks = [
-      { providerId: VERISOUL, flow: 'SURVEY', checkType: 'SCORE', params: { direction: 'AT_LEAST', cap: 75 }, sortOrder: 1 },
-      { providerId: VERISOUL, flow: 'SURVEY', checkType: 'DUPLICATE', params: null, sortOrder: 2 },
-      { providerId: VERISOUL, flow: 'REGISTRATION', checkType: 'COUNTRY', params: { when: 'ALWAYS' }, sortOrder: 1 },
+  it('builds the full plan: settings, checks in order, and rate limits', async () => {
+    const checks = [
+      { type: 'SCORE', params: { direction: 'AT_LEAST', cap: 75 } },
+      { type: 'DUPLICATE', params: {} },
     ];
+    policies = [aRow({ checks, version: 4 })];
     limits = [
       { id: 7, providerId: VERISOUL, limitMax: 100, windowSeconds: 60 },
       { id: 8, providerId: RD, limitMax: 5, windowSeconds: 60 },
@@ -88,12 +82,8 @@ describe('PolicyService.resolve', () => {
           timeoutMs: 5000,
           maxRetries: 1,
           onError: 'VALID',
-          checks: [
-            { type: 'SCORE', params: { direction: 'AT_LEAST', cap: 75 } },
-            { type: 'DUPLICATE', params: {} },
-          ],
+          checks,
           rateLimits: [{ id: 7, limitMax: 100, windowSeconds: 60 }],
-          scoreThresholdCap: 70,
           policyVersion: 4,
         },
       ],
@@ -138,6 +128,13 @@ describe('PolicyService.resolve', () => {
     });
   });
 
+  it('checks come from the policy that applies, so they can differ per market', async () => {
+    const score = (cap: number) => [{ type: 'SCORE', params: { direction: 'AT_LEAST', cap } }];
+    policies = [aRow({ checks: score(75) }), aRow({ countryIso: 'IN', checks: score(25) })];
+    expect((await service.resolve(requester, 'IN')).plans[0]!.checks).toEqual(score(25));
+    expect((await service.resolve(requester, 'US')).plans[0]!.checks).toEqual(score(75));
+  });
+
   it('a market we do not have uses the ZZ policies, and is logged', async () => {
     policies = [aRow({ mode: 'ENFORCE' })];
     const policy = await service.resolve(requester, 'BR');
@@ -160,17 +157,17 @@ describe('PolicyService.resolve', () => {
     expect(await service.resolve(requester, 'IN')).toMatchObject({ plans: [], snapshot: [] });
   });
 
+  const duplicate = { type: 'DUPLICATE', params: {} };
   it.each([
-    { name: 'invalid params', checkType: 'SCORE', params: { direction: 'UP', cap: 75 } },
-    { name: 'missing params', checkType: 'SCORE', params: null },
-    { name: 'an unknown check type', checkType: 'MAGIC', params: {} },
-    { name: 'a check type that is an Object.prototype name', checkType: 'constructor', params: {} },
-  ])('$name → that provider is treated as OFF and logged; others still run', async ({ checkType, params }) => {
-    policies = [aRow(), aRow({ providerId: RD })];
-    checks = [
-      { providerId: VERISOUL, flow: 'SURVEY', checkType: 'DUPLICATE', params: {}, sortOrder: 1 },
-      { providerId: VERISOUL, flow: 'SURVEY', checkType, params, sortOrder: 2 },
-    ];
+    { name: 'invalid params', checks: [duplicate, { type: 'SCORE', params: { direction: 'UP', cap: 75 } }] },
+    { name: 'missing params', checks: [duplicate, { type: 'SCORE' }] },
+    { name: 'an unknown check type', checks: [duplicate, { type: 'MAGIC', params: {} }] },
+    { name: 'a check type that is an Object.prototype name', checks: [{ type: 'constructor', params: {} }] },
+    { name: 'a misspelled key', checks: [{ type: 'DUPLICATE', param: {} }] },
+    { name: 'no checks', checks: [] },
+    { name: 'not a list', checks: duplicate },
+  ])('$name → that provider is treated as OFF and logged; others still run', async ({ checks }) => {
+    policies = [aRow({ checks }), aRow({ providerId: RD })];
 
     const { plans, snapshot } = await service.resolve(requester, 'IN');
 

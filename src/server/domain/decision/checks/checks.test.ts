@@ -7,7 +7,7 @@ import { DuplicateCheck } from './duplicate-check';
 import { ScoreCheck, type ScoreParams } from './score-check';
 import { VerdictCheck, type VerdictParams } from './verdict-check';
 
-const noInput: CheckInput = { geoLock: false, scoreThresholdCap: null };
+const noInput: CheckInput = { geoLock: false };
 
 describe('defaultChecks', () => {
   it('files every check under its own type (catches SCORE: new CountryCheck())', () => {
@@ -96,15 +96,6 @@ describe('ScoreCheck', () => {
 
   it('uses the cap alone when there is no dfpScore', () => {
     expect(run(80, {}, { direction: 'AT_MOST', cap: 70 })).toMatchObject({ passed: false, thresholdUsed: 70 });
-  });
-
-  it('the policy scoreThresholdCap overrides params.cap', () => {
-    // params cap 75 would give threshold 75 → 70 fails; the policy cap 65 gives threshold 65 → 70 passes
-    expect(run(70, { dfpScore: 90, scoreThresholdCap: 65 }, verisoul)).toMatchObject({ passed: true, thresholdUsed: 65 });
-  });
-
-  it('the policy cap also applies when the check has none', () => {
-    expect(run(50, { dfpScore: 60, scoreThresholdCap: 40 }, rd)).toMatchObject({ passed: false, thresholdUsed: 40 });
   });
 });
 

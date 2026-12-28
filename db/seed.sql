@@ -31,31 +31,26 @@ INSERT INTO providers (code, name, timeout_ms, max_retries) VALUES
 INSERT INTO provider_rate_limits (provider_id, limit_max, window_seconds)
 SELECT id, 250000, 86400 FROM providers WHERE code = 'verisoul';
 
--- Checks: today's rules.
-INSERT INTO provider_checks (provider_id, flow, check_type, params, sort_order)
-SELECT p.id, c.flow, c.check_type, CAST(c.params AS JSON), c.sort_order
-FROM providers p
-JOIN (
-  SELECT 'research_defender' AS code, 'SURVEY' AS flow, 'DUPLICATE' AS check_type, '{}' AS params, 1 AS sort_order
-  UNION ALL SELECT 'research_defender', 'SURVEY', 'SCORE',   '{"direction":"AT_MOST","cap":null}', 2
-  UNION ALL SELECT 'research_defender', 'SURVEY', 'COUNTRY', '{"when":"GEO_LOCK_ONLY"}', 3
-  UNION ALL SELECT 'verisoul', 'SURVEY',       'SCORE',   '{"direction":"AT_LEAST","cap":75}', 1
-  UNION ALL SELECT 'verisoul', 'REGISTRATION', 'VERDICT', '{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}', 1
-) c ON c.code = p.code;
-
--- Default policies (ZZ). Soft-launch markets get their own rows later.
+-- Default policies (ZZ), with today's rules as their checks. Soft-launch markets get their own rows later.
 --   SURVEY requesters:       as today's pilot. RD decides, Verisoul records only.
---   REGISTRATION requesters: Verisoul decides, RD OFF. RD has no REGISTRATION checks,
---                            so RD ENFORCE there would always pass.
+--   REGISTRATION requesters: Verisoul decides, RD OFF (it has no registration rules).
 --                            CONFIRM with the business before go-live.
-INSERT INTO policies (requester_id, country_id, provider_id, mode)
-SELECT r.id, c.id, p.id,
-       CASE
-         WHEN r.flow = 'SURVEY'       AND p.code = 'research_defender' THEN 'ENFORCE'
-         WHEN r.flow = 'SURVEY'       AND p.code = 'verisoul'          THEN 'SHADOW'
-         WHEN r.flow = 'REGISTRATION' AND p.code = 'verisoul'          THEN 'ENFORCE'
-         ELSE 'OFF'
-       END
-FROM requesters r
-CROSS JOIN providers p
+INSERT INTO policies (requester_id, country_id, provider_id, mode, checks)
+SELECT r.id, c.id, p.id, d.mode, CAST(d.checks AS JSON)
+FROM (
+  SELECT 'SURVEY' AS flow, 'research_defender' AS provider, 'ENFORCE' AS mode, '[
+    {"type": "DUPLICATE", "params": {}},
+    {"type": "SCORE", "params": {"direction": "AT_MOST", "cap": null}},
+    {"type": "COUNTRY", "params": {"when": "GEO_LOCK_ONLY"}}
+  ]' AS checks
+  UNION ALL SELECT 'SURVEY', 'verisoul', 'SHADOW', '[
+    {"type": "SCORE", "params": {"direction": "AT_LEAST", "cap": 75}}
+  ]'
+  UNION ALL SELECT 'REGISTRATION', 'verisoul', 'ENFORCE', '[
+    {"type": "VERDICT", "params": {"allowedFlags": ["vpn", "location_spoofing"], "requireAllAllowedFlags": true, "requireCountryMatch": true}}
+  ]'
+  UNION ALL SELECT 'REGISTRATION', 'research_defender', 'OFF', '[]'
+) d
+JOIN requesters r ON r.flow = d.flow
+JOIN providers p ON p.code = d.provider
 JOIN countries c ON c.iso_code = 'ZZ';

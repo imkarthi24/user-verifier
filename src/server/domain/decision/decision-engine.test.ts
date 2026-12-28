@@ -125,11 +125,4 @@ describe('DecisionEngine: first-release rules', () => {
     expect(out.decision).toBe('INVALID');
     expect(out.reasons).toEqual(['research_defender:SCORE_ABOVE_THRESHOLD']);
   });
-
-  it('the policy scoreThresholdCap reaches the score check', () => {
-    const capped = { ...rd, scoreThresholdCap: 20 };
-    const out = real.decide([{ plan: capped, result: anOkResult({ isDuplicate: false, score: 25 }) }], survey);
-    expect(out.decision).toBe('INVALID');
-    expect(out.providers[0]?.checks.find((c) => c.type === 'SCORE')?.thresholdUsed).toBe(20);
-  });
 });

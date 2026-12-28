@@ -9,7 +9,7 @@ Start here. This page explains what the service does, how one request flows thro
 | [PENDING-DECISIONS.md](PENDING-DECISIONS.md) | Open questions, and recent decisions with their outcome |
 | [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) | Every class: its API, dependencies, rules and tests |
 | [RD-VERISOUL-REFERENCE.md](RD-VERISOUL-REFERENCE.md) | How TPS and MDFLSS use RD and Verisoul today, and where that differs from our design (§9) |
-| [DB-SCHEMA.md](DB-SCHEMA.md) | The 12 tables and why they look the way they do |
+| [DB-SCHEMA.md](DB-SCHEMA.md) | The 11 tables and why they look the way they do |
 | [../README.md](../README.md) | Running the project locally, scripts |
 
 ---
@@ -54,7 +54,7 @@ flowchart LR
 | **Provider** | A vendor such as `verisoul` or `research_defender`. Each has one adapter class. |
 | **Policy** | One row per requester × market × provider, giving the provider's **mode**. |
 | **Mode** | `ENFORCE`: its answer counts. `SHADOW`: it is called and saved, but its answer is ignored. `OFF`: not called. |
-| **Check** | One rule applied to a provider's result: `SCORE`, `COUNTRY`, `DUPLICATE` or `VERDICT`. Which checks run, and their parameters, is set in the `provider_checks` table per provider and flow. |
+| **Check** | One rule applied to a provider's result: `SCORE`, `COUNTRY`, `DUPLICATE` or `VERDICT`. Which checks run, and their parameters, is set on each policy (`policies.checks`), so they can differ per requester, market and provider. |
 | **NormalizedResult** | The one common format every adapter turns its vendor's response into. Checks only ever see this. |
 | **Fail-open** | If a provider errors, times out or is skipped, it counts as `VALID`. A vendor problem must never block a real person. |
 
@@ -80,7 +80,7 @@ We check the key (**401**), validate the body and the market (**400**), save the
 | # | Step | Class | Can fail the request? |
 |---|---|---|---|
 | 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Check the page's `Origin`. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409 / 403** (no vendor is called) |
-| 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. A market we don't have uses the `ZZ` rows. Attach each provider's checks for the requester's flow. Cached 30 s. | `PolicyService` | No |
+| 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. A market we don't have uses the `ZZ` rows. Each row brings its own checks. Cached 30 s. | `PolicyService` | No |
 | 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `RateLimiter` | No |
 | 4 | Call the remaining providers **in parallel**, server to server. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
 | 5 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
@@ -162,8 +162,8 @@ tests/                    API and integration tests (unit tests sit next to thei
 | Adapter | `providers/<vendor>/` | Each vendor's API is translated into `NormalizedResult`; nothing else knows vendor field names. |
 | Template method | `BaseVerifier.verify()` | Timeout, retry, circuit breaker, logging and error handling are written once. Adapters only write `callApi` and `mapResponse`. |
 | Registry | `VerifierRegistry` | Look up an adapter by provider code. Startup fails if an active provider has no adapter. |
-| Typed map | `defaultChecks` (`Record<CheckType, Check>`) | Look up a check by its `check_type`. A check type with no class is a compile error. |
-| Config-driven checks | `provider_checks` table + `checks/` | A rule change is a DB update, not a code change. Params are validated with zod. |
+| Typed map | `defaultChecks` (`Record<CheckType, Check>`) | Look up a check by its `type`. A check type with no class is a compile error. |
+| Config-driven checks | `policies.checks` + `checks/` | A rule change is a DB update, not a code change. Params are validated with zod. |
 | Circuit breaker | `CircuitBreaker`, one per provider | A dead vendor is skipped for 30 s instead of costing a full timeout on every request. |
 
 ### Adding a provider
@@ -171,7 +171,7 @@ tests/                    API and integration tests (unit tests sit next to thei
 1. Create `src/server/domain/providers/<code>/` with the adapter (`callApi`, `mapResponse`), its browser loader (`browser-loader.ts`: how to load the vendor SDK and get a token), `types.ts`, fixtures and a test.
 2. Add its env vars to `config/env.ts` and `.env.example`.
 3. Register it in `container.ts` (one line).
-4. SQL: a `providers` row, its `provider_checks` rows, optionally `provider_rate_limits`, and `policies` rows in **SHADOW** mode.
+4. SQL: a `providers` row, optionally `provider_rate_limits`, and `policies` rows with their checks in **SHADOW** mode.
 5. Deploy, compare its results with the ENFORCE provider's, then switch the policy to ENFORCE.
 
 No other file should need to change. If one does, raise it in review.
@@ -185,7 +185,7 @@ Full details in [DB-SCHEMA.md](DB-SCHEMA.md).
 | Group | Tables |
 |---|---|
 | Who calls | `requesters`, `requester_api_keys` (sha256 hash only), `users` |
-| What to run | `providers`, `provider_checks`, `provider_rate_limits`, `policies`, `countries` |
+| What to run | `providers`, `provider_rate_limits`, `policies`, `countries` |
 | What happened | `verification_requests`, `provider_results`, `provider_raw_responses` |
 | Counters | `rate_limit_counters` |
 
@@ -205,7 +205,7 @@ The base setup is done. It is a working pipeline with fakes. Everything left is 
 | 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | Designed, waiting for review |
 | 5 | Live on Azure, tested end to end | 5a Azure setup · 5b end-to-end tests · 5c ops scripts, runbook | |
 | 6 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 6 | |
-| 7 | Admin UI for all configuration (until then: `db/seed.sql` and scripts) | 7a foundation · 7b requesters, API keys · 7c providers, limits, checks · 7d countries, policies | Can run alongside 3–6 |
+| 7 | Admin UI for all configuration (until then: `db/seed.sql` and scripts) | 7a foundation · 7b requesters, API keys · 7c providers, limits · 7d countries, policies, checks | Can run alongside 3–6 |
 
 ### Picking up a piece of work
 

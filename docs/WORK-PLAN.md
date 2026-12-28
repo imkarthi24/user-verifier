@@ -29,7 +29,7 @@ Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIEN
 | **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | Designed | 2–3 days |
 | **5** | Live on Azure, tested end to end | 5a Azure setup · 5b End-to-end tests · 5c Ops scripts and runbook | Phase 4 | | 2 days |
 | **6** | Callers switched over | 6 Rollout | Phase 5 | | after staging |
-| **7** | Admin UI for all configuration | 7a Foundation · 7b Requesters and API keys · 7c Providers, rate limits, checks · 7d Countries and policies | 2c; 5a to go live | | not sized yet |
+| **7** | Admin UI for all configuration | 7a Foundation · 7b Requesters and API keys · 7c Providers, rate limits · 7d Countries, policies, checks | 2c; 5a to go live | | not sized yet |
 
 Work that depends on other people (vendor sandboxes, caller teams, Azure) is listed in [Outside the code](#outside-the-code-start-now). **Start it now**: it blocks Phases 3, 5 and 6.
 
@@ -111,14 +111,14 @@ This is the most important test suite in the project: a wrong check either block
 
 **Build:**
 - The remaining `ConfigRepository` queries.
-- `PolicyService.resolve()`: the market's row beats the `ZZ` row; checks for the requester's flow; 30 s cache.
+- `PolicyService.resolve()`: the market's row beats the `ZZ` row; checks come from the policy row; 30 s cache.
 - `ApiKeyAuthenticator.authenticate()`: SHA-256 lookup, 60 s cache.
 - `npm run key:create -- <CODE>`: creates an API key for a requester, prints it once and stores only its hash.
 
 **Files:** `src/server/repositories/config-repository.ts`, `src/server/domain/policy/policy-service.ts`, `src/server/application/api-key-authenticator.ts`; integration tests in `tests/integration/`
 
 **Done when:**
-- Policy tests: a market row overrides `ZZ`; with no market row, `ZZ` applies; a market we don't have gets the `ZZ` policies; a deactivated market gives 400; invalid check params drop that provider; cache hit and expiry.
+- Policy tests: a market row overrides `ZZ`; with no market row, `ZZ` applies; a market we don't have gets the `ZZ` policies; a deactivated market gives 400; invalid or missing checks drop that provider; cache hit and expiry.
 - Auth tests: unknown key, inactive key, expired key, inactive requester, malformed header.
 - Every repository method has an integration test against the Docker MySQL.
 
@@ -312,31 +312,31 @@ A provider added later always starts in **SHADOW** and moves to ENFORCE only aft
 - After cycling, both keys work during the overlap; afterwards only the new one does.
 - A requester added in the UI can make a successful request with no SQL.
 
-### 7c: Providers, rate limits and checks
+### 7c: Providers and rate limits
 
 **Build:**
 - List, add, edit and deactivate providers: name, timeout, retries.
 - Rate limits per provider: several are allowed (e.g. per minute and per day); no limit is also valid.
-- Checks per provider and flow: type, order, and a form for each check type's params (no raw JSON).
 
 **A new vendor still needs code first:** its adapter, its browser loader and its env variables. The UI therefore offers only providers whose adapter is registered (`VerifierRegistry.codes()`) and that have no row yet. Vendor secrets stay in env variables and are never shown in the UI.
 
 **Done when:**
 - An active provider without an adapter can't be saved. It would stop the app from starting at the next restart.
-- Invalid check params can't be saved. At run time they would switch the provider off.
-- The UI warns when a provider has an ENFORCE policy but no active checks for that flow: it would always pass.
 
 ### 7d: Countries and policies
 
 **Build:**
 - List, add, edit and deactivate countries. A new country uses the `ZZ` policies until it gets its own.
-- Policy grid for each requester: countries × providers, showing the mode, the score cap, and whether a value is the country's own or comes from `ZZ`.
-- Edit a policy (mode, score cap), or add a country's own policy.
+- Policy grid for each requester: countries × providers, showing the mode, the checks, and whether a value is the country's own or comes from `ZZ`.
+- Edit a policy's mode and checks: add, remove and reorder checks, with a form for each check type's params (no raw JSON).
+- Add a country's own policy. It starts as a copy of the requester's `ZZ` policy, checks included. A requester's first policies start from the standard checks for that provider and flow.
+- Show which other policies of the same provider have the same checks, and offer to apply a change to them too. There are no shared defaults, so a rule change is otherwise easy to miss somewhere.
 - A confirmation showing before and after for any change that involves ENFORCE.
 
 **Done when:**
 - The grid shows exactly what `PolicyService.resolve()` returns (tested against it).
 - Every save adds 1 to `version`. If someone else changed the policy meanwhile, the save is refused and nothing is overwritten.
+- Invalid checks can't be saved. At run time they would switch the provider off. An ENFORCE or SHADOW policy needs at least one check.
 - `ZZ` can't be deactivated.
 - The UI warns when a requester and country end up with no ENFORCE provider: every request would be VALID.
 - A provider's first policy starts in SHADOW, or needs an extra confirmation.

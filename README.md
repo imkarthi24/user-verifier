@@ -7,7 +7,7 @@ Read these first, in this order:
 2. [docs/CLIENT-SDK.md](docs/CLIENT-SDK.md): the verification flow (caller server → our browser script → result), Azure setup
 3. [docs/WORK-PLAN.md](docs/WORK-PLAN.md): the phases still to build and when each is finished
 4. [docs/CLASS-ARCHITECTURE.md](docs/CLASS-ARCHITECTURE.md): every class, its contract and its tests
-5. [docs/DB-SCHEMA.md](docs/DB-SCHEMA.md): the 12 tables and why they look like this
+5. [docs/DB-SCHEMA.md](docs/DB-SCHEMA.md): the 11 tables and why they look like this
 6. [docs/PENDING-DECISIONS.md](docs/PENDING-DECISIONS.md): open questions and recent decisions
 7. [docs/RD-VERISOUL-REFERENCE.md](docs/RD-VERISOUL-REFERENCE.md): how TPS and MDFL use the vendors today
 

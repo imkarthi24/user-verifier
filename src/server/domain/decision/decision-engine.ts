@@ -13,7 +13,7 @@ import type { CheckMap } from './checks/check';
 export class DecisionEngine {
   constructor(private readonly checks: CheckMap) {}
 
-  decide(executions: ProviderExecution[], input: Omit<CheckInput, 'scoreThresholdCap'>): DecisionOutcome {
+  decide(executions: ProviderExecution[], input: CheckInput): DecisionOutcome {
     const providers = executions.map((execution) => this.decideProvider(execution, input));
     const enforced = providers.filter((p) => p.plan.mode === 'ENFORCE');
     const failedEnforced = enforced.filter((p) => p.decision === 'INVALID');
@@ -26,10 +26,7 @@ export class DecisionEngine {
     };
   }
 
-  private decideProvider(
-    { plan, result }: ProviderExecution,
-    input: Omit<CheckInput, 'scoreThresholdCap'>,
-  ): ProviderDecision {
+  private decideProvider({ plan, result }: ProviderExecution, input: CheckInput): ProviderDecision {
     if (result.status !== 'OK') {
       return {
         plan,
@@ -40,8 +37,7 @@ export class DecisionEngine {
       };
     }
 
-    const checkInput: CheckInput = { ...input, scoreThresholdCap: plan.scoreThresholdCap };
-    const checks = plan.checks.map((config) => this.checks[config.type].run(result, checkInput, config.params));
+    const checks = plan.checks.map((config) => this.checks[config.type].run(result, input, config.params));
     const failed = checks.filter((c) => !c.skipped && !c.passed);
 
     return {

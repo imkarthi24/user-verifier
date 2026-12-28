@@ -1,5 +1,5 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
-import type { Decision, Flow, Mode, Requester } from '../domain/types';
+import type { Decision, Mode, Requester } from '../domain/types';
 
 /** Row shapes returned to PolicyService / ApiKeyAuthenticator. Already camelCased. */
 export interface ApiKeyRow {
@@ -18,18 +18,11 @@ export interface PolicyRow {
   providerCode: string;
   providerIsActive: boolean;
   mode: Mode;
-  scoreThresholdCap: number | null;
+  checks: unknown; // policies.checks, parsed JSON; validated by PolicyService
   version: number;
   timeoutMs: number;
   maxRetries: number;
   onError: Decision;
-}
-
-export interface CheckRow {
-  providerId: number;
-  checkType: string; // validated against CheckType by PolicyService
-  params: unknown;
-  sortOrder: number;
 }
 
 export interface RateLimitRow {
@@ -92,7 +85,7 @@ export class ConfigRepository {
     // query, not execute: only query expands an array for IN (?). It still escapes every value.
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT c.iso_code, c.id AS country_id, p.id AS provider_id, p.code, p.is_active,
-              pol.mode, pol.score_threshold_cap, pol.version, p.timeout_ms, p.max_retries, p.on_error
+              pol.mode, pol.checks, pol.version, p.timeout_ms, p.max_retries, p.on_error
          FROM policies pol
          JOIN countries c ON c.id = pol.country_id
          JOIN providers p ON p.id = pol.provider_id
@@ -107,28 +100,11 @@ export class ConfigRepository {
       providerCode: r.code,
       providerIsActive: r.is_active,
       mode: r.mode,
-      scoreThresholdCap: r.score_threshold_cap,
+      checks: r.checks,
       version: r.version,
       timeoutMs: r.timeout_ms,
       maxRetries: r.max_retries,
       onError: r.on_error,
-    }));
-  }
-
-  async loadChecks(providerIds: number[], flow: Flow): Promise<CheckRow[]> {
-    if (providerIds.length === 0) return []; // IN () is a syntax error
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT provider_id, check_type, params, sort_order
-         FROM provider_checks
-        WHERE provider_id IN (?) AND flow = ? AND is_active = TRUE
-        ORDER BY provider_id, sort_order, id`,
-      [providerIds, flow],
-    );
-    return rows.map((r) => ({
-      providerId: r.provider_id,
-      checkType: r.check_type,
-      params: r.params,
-      sortOrder: r.sort_order,
     }));
   }
 

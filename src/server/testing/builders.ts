@@ -21,7 +21,6 @@ export function aPlan(overrides: Partial<ProviderPlan> = {}): ProviderPlan {
     onError: 'VALID',
     checks: [],
     rateLimits: [],
-    scoreThresholdCap: null,
     policyVersion: 1,
     ...overrides,
   };

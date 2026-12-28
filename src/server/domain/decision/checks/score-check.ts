@@ -12,7 +12,6 @@ export const ScoreParamsSchema = z
 export type ScoreParams = z.infer<typeof ScoreParamsSchema>;
 
 /**
- * cap       = input.scoreThresholdCap ?? params.cap        (policy override wins)
  * threshold = dfpScore != null ? (cap != null ? min(dfpScore, cap) : dfpScore) : cap
  * threshold null or result.score undefined → skipped
  * AT_LEAST passes if score ≥ threshold → else reason SCORE_BELOW_THRESHOLD
@@ -25,7 +24,7 @@ export class ScoreCheck implements Check<ScoreParams> {
   readonly paramsSchema = ScoreParamsSchema;
 
   run(result: NormalizedResult, input: CheckInput, params: ScoreParams): CheckOutcome {
-    const cap = input.scoreThresholdCap ?? params.cap;
+    const { cap } = params;
     const threshold = input.dfpScore != null ? (cap != null ? Math.min(input.dfpScore, cap) : input.dfpScore) : cap;
 
     if (threshold == null || result.score === undefined) return { type: this.type, passed: true, skipped: true };

@@ -1,19 +1,19 @@
 # VerificationService: Database Schema
 
-Status: **Final, v1.0** (2026-12-22). **Planned changes for the new verification flow are listed in §8** (agreed 2026-12-23, not yet migrated). Engine: MySQL 8.0.16+, InnoDB, `utf8mb4`.
+Status: **Final, v1.0** (2026-12-22), updated 2026-12-28: checks moved into `policies`. **Planned changes for the new verification flow are listed in §8** (agreed 2026-12-23, not yet migrated). Engine: MySQL 8.0.16+, InnoDB, `utf8mb4`.
 Based on: the 13-table ER diagram, plus the Detailed Design §7 and §10.
-DDL: [`db/migrations/20261222000000_init.sql`](../db/migrations/20261222000000_init.sql) (dbmate). Seed data: [`db/seed.sql`](../db/seed.sql). **If this doc and the migrations disagree, the migrations win.** Fix the doc in the same PR. Schema changes are new migration files; never edit a migration that has run anywhere.
+DDL: [`db/migrations/`](../db/migrations/) (dbmate). Seed data: [`db/seed.sql`](../db/seed.sql). **If this doc and the migrations disagree, the migrations win.** Fix the doc in the same PR. Schema changes are new migration files; never edit a migration that has run anywhere.
 
 ---
 
 ## 1. Overview
 
-12 tables in 4 groups.
+11 tables in 4 groups.
 
 | Group | Tables | Written by | Volume |
 |---|---|---|---|
 | **A. Admin** | `users` | Admin actions / ops scripts | Small |
-| **B. Configuration** | `countries`, `requesters`, `requester_api_keys`, `providers`, `provider_rate_limits`, `provider_checks`, `policies` | Admins (rarely) | Small (< 10k rows), read on every request, cached 30 s |
+| **B. Configuration** | `countries`, `requesters`, `requester_api_keys`, `providers`, `provider_rate_limits`, `policies` | Admins (rarely) | Small (< 10k rows), read on every request, cached 30 s |
 | **C. Runtime state** | `rate_limit_counters` | Service, per provider call | One row per provider per window |
 | **D. Transactional** | `verification_requests`, `provider_results`, `provider_raw_responses` | Service, per request | **Large.** See §6 |
 
@@ -24,7 +24,6 @@ erDiagram
     countries   ||--o{ policies : "market"
     providers  ||--o{ policies : "mode in market"
     providers  ||--o{ provider_rate_limits : has
-    providers  ||--o{ provider_checks : "checks per flow"
     provider_rate_limits ||--o{ rate_limit_counters : "counts per window"
     requesters ||--o{ verification_requests : sends
     countries   ||--o{ verification_requests : market
@@ -43,7 +42,7 @@ All master/config tables also have `created_by` / `updated_by` → `users.id`. T
 | `Providers` | `providers` | Adds `timeout_ms`, `max_retries`, `on_error`. |
 | `Provider_profile` (api_url, **auth_token**) | **Removed.** Provider env vars, validated at startup (§3.B) | **No secrets in the DB.** None of these values changes without a deploy, so they don't need a table. |
 | `Rate Limit` | `provider_rate_limits` + new **`rate_limit_counters`** | The counters need somewhere to live. With no Redis, MySQL holds them. |
-| `Policy.threshold_value` | New **`provider_checks`** + `policies.score_threshold_cap` | One int can't express the score direction, country, duplicate or verdict rules. The cap stays on policy as a per-market override. |
+| `Policy.threshold_value` | **`policies.checks`** (JSON) | One int can't express the score direction, country, duplicate or verdict rules. The threshold is the `cap` of the policy's SCORE check. |
 | `Policy.is_active` + `is_decision_maker` | `policies.mode` ENUM(ENFORCE, SHADOW, OFF) | One column, so invalid combinations are impossible. |
 | `Policy.on_threshold_reach_action` | Removed | It overlapped with `provider_rate_limits.on_limit_action`. |
 | `Policy.execution_priority` | Removed | Providers are called in parallel, so order has no effect. |
@@ -68,7 +67,7 @@ All master/config tables also have `created_by` / `updated_by` → `users.id`. T
 | Soft delete | Config rows are never hard-deleted. They have `is_active BOOLEAN NOT NULL DEFAULT TRUE`, and "delete" means setting it to FALSE. History rows in group D still reference them. |
 | Booleans | `BOOLEAN` (MySQL stores it as `TINYINT(1)`; mysql2 returns it as `0`/`1` unless the pool's `typeCast` converts it, see CLASS-ARCHITECTURE `db/pool.ts`). Always `NOT NULL` with an explicit `DEFAULT TRUE` or `DEFAULT FALSE`, unless NULL has a real meaning, e.g. `provider_results.is_duplicate` NULL = provider did not say. Never use a TINYINT for on/off flags. Name flags with an `is_` prefix where it reads naturally. |
 | Enums | MySQL `ENUM` for small fixed sets the code switches on (mode, status, flow). Mirror each one as a TS union type. |
-| JSON | Only for data that is variable in shape or only read whole: check params, flags, raw responses. Never for anything filtered in a `WHERE`. |
+| JSON | Only for data that is variable in shape or only read whole: a policy's checks, flags, raw responses. Never for anything filtered in a `WHERE`. |
 | Scores | `DECIMAL(5,2)`, normalized to 0–100 |
 | Countries | `CHAR(2)` ISO-3166 alpha-2, upper case |
 | IP | `VARCHAR(45)` (fits IPv6) |
@@ -131,7 +130,7 @@ A calling system. **One requester = one flow**: TPSWEB and MDFLSS are SURVEY; TP
 | code | VARCHAR(32) | N | **UNIQUE**. e.g. `TPSWEB` |
 | name | VARCHAR(100) | N | |
 | description | TEXT | Y | |
-| flow | ENUM('SURVEY','REGISTRATION') | N | Selects which `provider_checks` rows apply |
+| flow | ENUM('SURVEY','REGISTRATION') | N | What this requester verifies. Its policies' checks are written for this flow |
 | allowed_origins | JSON | Y | Page origins allowed to call `POST /v1/verify` from the browser (CORS), e.g. `["https://survey.example.com"]` |
 | is_active | BOOLEAN | N | default TRUE. FALSE = all its keys are rejected |
 | audit columns | | | |
@@ -165,7 +164,7 @@ One row per vendor. `code` must match the adapter's key in the code registry.
 #### Provider connection settings: env vars, not a table
 The ER diagram's `Provider_profile` table has been **removed**. A provider's API URL, secret key, public key and fixed settings are **environment variables**. They are read and validated once at startup.
 
-Why env vars: none of these values needs to change without a deploy. Each deployment (local, staging, production) is one environment, so it simply gets its own values. Adding a provider needs a deploy anyway, for its adapter code. Config that *does* change at runtime stays in tables: `policies`, `provider_rate_limits`, `provider_checks`.
+Why env vars: none of these values needs to change without a deploy. Each deployment (local, staging, production) is one environment, so it simply gets its own values. Adding a provider needs a deploy anyway, for its adapter code. Config that *does* change at runtime stays in tables: `policies` (with their checks) and `provider_rate_limits`.
 
 | Variable | Secret? | Example | Used for |
 |---|---|---|---|
@@ -201,45 +200,13 @@ Optional. **No active row means no limit and no counting.** More than one row is
 
 INDEX `(provider_id, is_active)`.
 
-#### `provider_checks`
-The **business rules as configuration**: which generic checks run for a provider in a flow.
-| Column | Type | Null | Notes |
-|---|---|---|---|
-| id | INT UNSIGNED PK AI | | |
-| provider_id | INT UNSIGNED FK → providers | N | |
-| flow | ENUM('SURVEY','REGISTRATION') | N | |
-| check_type | ENUM('SCORE','COUNTRY','DUPLICATE','VERDICT') | N | |
-| params | JSON | Y | Shape depends on `check_type` (below); validated by zod when loaded |
-| sort_order | TINYINT UNSIGNED | N | The order the checks run and are reported in |
-| is_active | BOOLEAN | N | default TRUE |
-| audit columns | | | |
-
-INDEX `(provider_id, flow, is_active)`.
-
-`params` by type:
-| check_type | params | Meaning |
-|---|---|---|
-| SCORE | `{"direction":"AT_LEAST"\|"AT_MOST","cap":75\|null}` | threshold = min(dfpScore, cap). If dfpScore is missing, use cap. If both are missing, the check is skipped. |
-| COUNTRY | `{"when":"ALWAYS"\|"GEO_LOCK_ONLY"}` | Fails if country ≠ expected. Skipped when the country is unknown or `WW`. |
-| DUPLICATE | `{}` | Fails if duplicate = true |
-| VERDICT | `{"allowedFlags":["vpn","location_spoofing"],"requireCountryMatch":true}` | Fails on FAKE, unless every raised flag is allowed and the country matches |
-
-**Seed: today's rules as rows** (to change for the first release, see §8)
-| provider | flow | check_type | params |
-|---|---|---|---|
-| research_defender | SURVEY | DUPLICATE | `{}` |
-| research_defender | SURVEY | SCORE | `{"direction":"AT_MOST","cap":null}` |
-| research_defender | SURVEY | COUNTRY | `{"when":"GEO_LOCK_ONLY"}` |
-| verisoul | SURVEY | SCORE | `{"direction":"AT_LEAST","cap":75}` |
-| verisoul | REGISTRATION | VERDICT | `{"allowedFlags":["vpn","location_spoofing"],"requireCountryMatch":true}` |
-
 #### Browser loaders: in code, not in a table
 The ER diagram's `js_assets` table has been **removed**. Each provider's browser code (how to load its SDK and get a token) is a small loader kept next to its adapter in code, and its public settings come from the provider env vars. `GET /v1/sdk.js` combines the loaders of the providers that policy enables for a requester and market. Full design: [CLIENT-SDK.md §6](CLIENT-SDK.md#6-the-browser-script).
 
 Why not a table: **which** providers to load already comes from `policies`; the loader code and script URLs change only with the adapter code, so a table would mean a deploy *plus* a manual SQL update that can drift out of sync. Vendor SDKs load from the vendor's own host, because vendors patch them for detection changes.
 
 #### `policies`
-**Who runs where.** For each requester, market and provider, the provider runs in ENFORCE, SHADOW or OFF mode.
+**Who runs where, and with which rules.** For each requester, market and provider: the mode (ENFORCE, SHADOW or OFF) and the checks applied to the provider's result.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | id | INT UNSIGNED PK AI | | |
@@ -247,13 +214,41 @@ Why not a table: **which** providers to load already comes from `policies`; the 
 | country_id | INT UNSIGNED FK → countries | N | `ZZ` = default for this requester |
 | provider_id | INT UNSIGNED FK → providers | N | |
 | mode | ENUM('ENFORCE','SHADOW','OFF') | N | |
-| score_threshold_cap | DECIMAL(5,2) | Y | Overrides the SCORE check's `cap` in this market (this was `threshold_value`) |
+| checks | JSON | N | The business rules: a list of `{type, params}`, run in this order (below). Validated by zod when loaded |
 | version | INT UNSIGNED | N | default 1, +1 on every change, saved in each request's snapshot |
 | audit columns | | | |
 
 UNIQUE `(requester_id, country_id, provider_id)`.
+CHECK `chk_policies_checks`: `checks` is an array, and is empty only when `mode` is OFF. A provider with no checks would pass everyone.
 
-**Resolution rule:** for each provider, the row for the request's market wins. If there is no such row, the `ZZ` row applies. If neither exists, the provider is OFF. A market can have **more than one ENFORCE** provider; any of them can fail the user.
+**`checks`**, e.g. for research_defender on a SURVEY requester:
+```json
+[
+  { "type": "DUPLICATE", "params": {} },
+  { "type": "SCORE", "params": { "direction": "AT_MOST", "cap": null } },
+  { "type": "COUNTRY", "params": { "when": "GEO_LOCK_ONLY" } }
+]
+```
+| type | params | Meaning |
+|---|---|---|
+| SCORE | `{"direction":"AT_LEAST"\|"AT_MOST","cap":75\|null}` | threshold = min(dfpScore, cap). If dfpScore is missing, use cap. If both are missing, the check is skipped. |
+| COUNTRY | `{"when":"ALWAYS"\|"GEO_LOCK_ONLY"}` | Fails if country ≠ expected. Skipped when the country is unknown or `WW`. |
+| DUPLICATE | `{}` | Fails if duplicate = true |
+| VERDICT | `{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}` | Fails on FAKE, unless the raised flags are all allowed (and, with `requireAllAllowedFlags`, every allowed flag is raised) and the country matches |
+
+- **There are no shared defaults.** Each policy holds its full list, so changing a rule everywhere means updating every policy that has it.
+- **No flow in the JSON:** a policy belongs to one requester, and a requester has one flow.
+- An invalid check switches the provider off for that policy, and is logged as an error.
+
+**Seed: today's rules**, on every requester's `ZZ` policy (to change for the first release, see §8)
+| flow | provider | mode | checks |
+|---|---|---|---|
+| SURVEY | research_defender | ENFORCE | the three above |
+| SURVEY | verisoul | SHADOW | `[{"type":"SCORE","params":{"direction":"AT_LEAST","cap":75}}]` |
+| REGISTRATION | verisoul | ENFORCE | `[{"type":"VERDICT","params":{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}}]` |
+| REGISTRATION | research_defender | OFF | `[]` |
+
+**Resolution rule:** for each provider, the row for the request's market wins. If there is no such row, the `ZZ` row applies. The whole row wins, checks included; nothing is merged. If neither exists, the provider is OFF. A market can have **more than one ENFORCE** provider; any of them can fail the user.
 
 Example: Verisoul soft launch in IN, RD everywhere else, for TPSWEB:
 | requester | country | provider | mode |
@@ -263,7 +258,7 @@ Example: Verisoul soft launch in IN, RD everywhere else, for TPSWEB:
 | TPSWEB | IN | verisoul | ENFORCE |
 | TPSWEB | IN | research_defender | OFF |
 
-Switching IN back to RD means 2 row updates in one transaction, each setting `mode`, `version = version + 1` and `updated_by`.
+Switching IN back to RD means 2 row updates in one transaction, each setting `mode` (and `checks`, if the row has none yet), `version = version + 1` and `updated_by`.
 
 ---
 
@@ -364,7 +359,7 @@ The vendor's payload, kept separate so it can be purged on a different schedule 
 | # | When | Query | Served by |
 |---|---|---|---|
 | Q1 | Every request: auth | `requester_api_keys WHERE key_hash=? AND is_active` → join `requesters` | UNIQUE `key_hash` (cache 60 s) |
-| Q2 | Every request: policy | policy rows for `requester_id=?` and `country_id IN (market, ZZ)` + provider + checks + rate limits | UNIQUE `(requester_id, country_id, provider_id)`. **Cached 30 s per requester+market** |
+| Q2 | Every request: policy | policy rows for `requester_id=?` and `country_id IN (market, ZZ)` (with their checks) + provider + rate limits | UNIQUE `(requester_id, country_id, provider_id)`. **Cached 30 s per requester+market** |
 | Q3 | Per rate-limited provider call | Counter upsert (§3.C) | PK |
 | Q4 | Every request: save | 1 insert into `verification_requests` + N into `provider_results` + N into `provider_raw_responses`, **one transaction** | — |
 | Q5 | `GET /v1/verifications/{id}` | `WHERE public_id=?` + results | UNIQUE `public_id` |
@@ -463,10 +458,9 @@ Hot paths change accordingly: Q4 becomes **one insert** at creation, plus at com
 
 | Change | Rows |
 |---|---|
-| Verisoul SURVEY check becomes the verdict rule | `verisoul / SURVEY / VERDICT / {"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}` replaces the SCORE row |
-| RD COUNTRY check removed | Geo lock stays in TPS and MDFL for now |
+| Verisoul checks on SURVEY policies become the verdict rule | `[{"type":"VERDICT","params":{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}}]` replaces the SCORE check |
+| COUNTRY check removed from the RD policies | Geo lock stays in TPS and MDFL for now |
 | Registration requesters | `TPS_REG`, `MDFL_REG` and their policies removed (or all OFF) |
-| Verisoul REGISTRATION VERDICT check | Removed with them |
 | `allowed_origins` | Filled with the callers' real page origins |
 
-`VERDICT` params gain `requireAllAllowedFlags` (true = Fake passes only if **every** allowed flag is raised and no other flag is, as TPS and MDFL do today). The `check_type` ENUM is unchanged.
+`VERDICT` params gain `requireAllAllowedFlags` (true = Fake passes only if **every** allowed flag is raised and no other flag is, as TPS and MDFL do today).

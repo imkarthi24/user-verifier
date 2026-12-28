@@ -5,8 +5,8 @@ import { ScoreCheck } from './score-check';
 import { VerdictCheck } from './verdict-check';
 
 /**
- * check_type (DB) → the check that runs it.
- * A new check = one class + one line here + one value in CheckType and the check_type ENUM.
+ * "type" in policies.checks → the check that runs it.
+ * A new check = one class + one line here + one value in CheckType.
  * TypeScript refuses to compile if a CheckType has no entry.
  */
 export const defaultChecks: CheckMap = {

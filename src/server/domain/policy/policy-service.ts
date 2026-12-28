@@ -1,4 +1,5 @@
-import type { CheckRow, ConfigRepository, PolicyRow, RateLimitRow } from '../../repositories/config-repository';
+import { z } from 'zod';
+import type { ConfigRepository, PolicyRow, RateLimitRow } from '../../repositories/config-repository';
 import { UnknownMarketError } from '../../shared/errors';
 import type { Logger } from '../../logging/logger';
 import type { TtlCache } from '../../shared/ttl-cache';
@@ -15,8 +16,11 @@ import type {
 /** The market whose policies apply wherever a market has none of its own. */
 const DEFAULT_MARKET = 'ZZ';
 
+/** policies.checks. Each entry's params are then validated by that check's own paramsSchema. */
+const CheckListSchema = z.array(z.object({ type: z.string(), params: z.unknown() }).strict()).min(1);
+
 export interface PolicyServiceDeps {
-  repo: Pick<ConfigRepository, 'loadPolicyRows' | 'loadChecks' | 'loadRateLimits' | 'findCountry'>;
+  repo: Pick<ConfigRepository, 'loadPolicyRows' | 'loadRateLimits' | 'findCountry'>;
   checks: CheckMap;
   cache: TtlCache<ResolvedPolicy>; // 30 s TTL
   log: Logger;
@@ -34,7 +38,7 @@ export class PolicyService {
    *  - a market that was deactivated → UnknownMarketError
    *  - per provider the market's row beats the ZZ row; no row = the provider doesn't run
    *  - inactive providers are left out; OFF providers are in the snapshot only
-   *  - a provider with an invalid check is treated as OFF, and logged as an error
+   *  - a provider with an invalid check, or none, is treated as OFF, and logged as an error
    */
   async resolve(requester: Requester, market: string): Promise<ResolvedPolicy> {
     return this.deps.cache.getOrLoad(`${requester.id}:${market}`, () => this.load(requester, market));
@@ -46,15 +50,12 @@ export class PolicyService {
 
     const rows = effectiveRows(await repo.loadPolicyRows(requester.id, isoCodes));
     const runnable = rows.filter((row) => row.mode !== 'OFF').map((row) => row.providerId);
-    const [checkRows, limitRows] = await Promise.all([
-      repo.loadChecks(runnable, requester.flow),
-      repo.loadRateLimits(runnable),
-    ]);
+    const limitRows = await repo.loadRateLimits(runnable);
 
     const plans: ProviderPlan[] = [];
     const snapshot: PolicySnapshotEntry[] = [];
     for (const row of rows) {
-      const plan = this.planFor(row, checkRows, limitRows, requester);
+      const plan = this.planFor(row, limitRows, requester);
       if (plan) plans.push(plan);
       snapshot.push({ provider: row.providerCode, mode: plan?.mode ?? 'OFF', version: row.version });
     }
@@ -77,14 +78,9 @@ export class PolicyService {
   }
 
   /** null = this provider doesn't run. */
-  private planFor(
-    row: PolicyRow,
-    checkRows: CheckRow[],
-    limitRows: RateLimitRow[],
-    requester: Requester,
-  ): ProviderPlan | null {
+  private planFor(row: PolicyRow, limitRows: RateLimitRow[], requester: Requester): ProviderPlan | null {
     if (row.mode === 'OFF') return null;
-    const checks = this.validChecks(row, checkRows, requester);
+    const checks = this.validChecks(row, requester);
     if (!checks) return null;
 
     return {
@@ -98,26 +94,29 @@ export class PolicyService {
       rateLimits: limitRows
         .filter((limit) => limit.providerId === row.providerId)
         .map(({ id, limitMax, windowSeconds }) => ({ id, limitMax, windowSeconds })),
-      scoreThresholdCap: row.scoreThresholdCap,
       policyVersion: row.version,
     };
   }
 
-  /** null = at least one check is invalid. We never guess params, and never run only some of the rules. */
-  private validChecks(row: PolicyRow, checkRows: CheckRow[], requester: Requester): CheckConfig[] | null {
-    const checks: CheckConfig[] = [];
-    for (const { providerId, checkType, params } of checkRows) {
-      if (providerId !== row.providerId) continue;
+  /** null = the list is empty or a check is invalid. We never guess params, and never run only some of the rules. */
+  private validChecks(row: PolicyRow, requester: Requester): CheckConfig[] | null {
+    const invalid = (issues: unknown, checkType?: string): null => {
+      this.deps.log.error(
+        { requester: requester.code, market: row.countryIso, provider: row.providerCode, checkType, issues },
+        'invalid checks in policy; provider treated as OFF',
+      );
+      return null;
+    };
 
-      const check = Object.hasOwn(this.deps.checks, checkType) ? this.deps.checks[checkType as CheckType] : undefined;
-      const parsed = check?.paramsSchema.safeParse(params ?? {});
-      if (!check || !parsed?.success) {
-        this.deps.log.error(
-          { provider: row.providerCode, flow: requester.flow, checkType, issues: parsed?.error?.issues ?? 'unknown check type' },
-          'invalid check configuration; provider treated as OFF',
-        );
-        return null;
-      }
+    const list = CheckListSchema.safeParse(row.checks);
+    if (!list.success) return invalid(list.error.issues);
+
+    const checks: CheckConfig[] = [];
+    for (const { type, params } of list.data) {
+      const check = Object.hasOwn(this.deps.checks, type) ? this.deps.checks[type as CheckType] : undefined;
+      if (!check) return invalid('unknown check type', type);
+      const parsed = check.paramsSchema.safeParse(params);
+      if (!parsed.success) return invalid(parsed.error.issues, type);
       checks.push({ type: check.type, params: parsed.data });
     }
     return checks;

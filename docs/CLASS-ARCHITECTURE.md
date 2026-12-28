@@ -144,9 +144,8 @@ export interface VerificationInput {
 export interface ProviderPlan {
   providerId: number; code: string; mode: Exclude<Mode, 'OFF'>;
   timeoutMs: number; maxRetries: number; onError: Decision;
-  checks: CheckConfig[];                // for the requester's flow, sorted, params already validated
+  checks: CheckConfig[];                // from the policy, in order, params already validated
   rateLimits: RateLimitConfig[];        // empty = no limit
-  scoreThresholdCap: number | null;     // policies.score_threshold_cap
   policyVersion: number;
 }
 export interface CheckConfig { type: CheckType; params: unknown }
@@ -180,7 +179,7 @@ export interface NormalizedResult {
 
 export interface ProviderExecution { plan: ProviderPlan; result: NormalizedResult }
 
-export interface CheckInput { dfpScore?: number; expectedCountry?: string; geoLock: boolean; scoreThresholdCap: number | null }
+export interface CheckInput { dfpScore?: number; expectedCountry?: string; geoLock: boolean }
 export interface CheckOutcome { type: CheckType; passed: boolean; skipped: boolean; reason?: string; thresholdUsed?: number }
 
 export interface ProviderDecision extends ProviderExecution { checks: CheckOutcome[]; decision: Decision; reasons: string[] }
@@ -256,7 +255,7 @@ resolve(requester: Requester, market: string): Promise<ResolvedPolicy>   // thro
 ```
 - Cache key `${requester.id}:${market}`, with a TTL of 30 s.
 - Loads the policy rows for `[market, 'ZZ']`. **For each provider, the market row beats the ZZ row.** Providers with no row are OFF. Inactive providers are removed.
-- Attaches each provider's settings (timeout, retries, onError) and its rate limits, plus its **checks for `requester.flow`**. The check params are validated with each check's `paramsSchema`. **Invalid params are a config bug:** log at ERROR level, drop the provider from the plans, and treat it as OFF. Never guess the params.
+- Attaches each provider's settings (timeout, retries, onError) and its rate limits, plus the **checks from the policy row** (`policies.checks`). The list's shape is validated first, then each check's params with its `paramsSchema`. **An empty list, an unknown type or invalid params is a config bug:** log at ERROR level, drop the provider from the plans, and treat it as OFF. Never guess the params.
 - `snapshot` includes OFF providers, so the stored request shows the full picture.
 - A market that isn't in `countries` uses the `ZZ` policies and is logged as a warning. A deactivated market throws `UnknownMarketError` (400).
 - **Test:** market overrides ZZ; ZZ fallback; no rows → nothing to run; invalid params → provider dropped; cache hit and expiry (fake clock).
@@ -358,11 +357,11 @@ Rules:
 #### `DecisionEngine`: `decision/decision-engine.ts`
 ```ts
 constructor(checks: CheckMap)             // Readonly<Record<CheckType, Check>>: defaultChecks, or fakes in tests
-decide(executions: ProviderExecution[], input: Omit<CheckInput, 'scoreThresholdCap'>): DecisionOutcome
+decide(executions: ProviderExecution[], input: CheckInput): DecisionOutcome
 ```
 For each provider:
 - `status !== 'OK'` → **no checks run**; `decision = plan.onError` (VALID = fail-open); reason `"<code>:<STATUS>"`, kept for information only.
-- `status === 'OK'` → run `plan.checks` in order, with `scoreThresholdCap = plan.scoreThresholdCap`. Any check that is not skipped and doesn't pass → `INVALID`. The reasons are the failed checks, e.g. `"verisoul:SCORE_BELOW_THRESHOLD"`.
+- `status === 'OK'` → run `plan.checks` in order. Any check that is not skipped and doesn't pass → `INVALID`. The reasons are the failed checks, e.g. `"verisoul:SCORE_BELOW_THRESHOLD"`.
 
 **Final answer:** `INVALID` if **any ENFORCE** provider is INVALID. The top-level `reasons` contain only ENFORCE providers' reasons; SHADOW reasons stay on their provider entry. `resolvedCountry` = the first ENFORCE provider's country, if there is one.
 
@@ -378,7 +377,7 @@ interface Check<P> {
 ```
 | Class | Params | Logic | Reason when failing |
 |---|---|---|---|
-| `ScoreCheck` | `{direction:'AT_LEAST'\|'AT_MOST', cap:number\|null}` | `cap = input.scoreThresholdCap ?? params.cap`; `threshold = dfp != null ? (cap != null ? min(dfp, cap) : dfp) : cap`. If `threshold` or `score` is null → skipped. AT_LEAST passes if `score ≥ threshold`; AT_MOST passes if `score ≤ threshold`. `thresholdUsed` is returned. | `SCORE_BELOW_THRESHOLD` / `SCORE_ABOVE_THRESHOLD` |
+| `ScoreCheck` | `{direction:'AT_LEAST'\|'AT_MOST', cap:number\|null}` | `threshold = dfp != null ? (cap != null ? min(dfp, cap) : dfp) : cap`. If `threshold` or `score` is null → skipped. AT_LEAST passes if `score ≥ threshold`; AT_MOST passes if `score ≤ threshold`. `thresholdUsed` is returned. | `SCORE_BELOW_THRESHOLD` / `SCORE_ABOVE_THRESHOLD` |
 | `CountryCheck` | `{when:'ALWAYS'\|'GEO_LOCK_ONLY'}` | Skipped if the country is unknown, `expectedCountry` is missing, or `GEO_LOCK_ONLY && !geoLock`. Passes if they're equal (case-insensitive). | `COUNTRY_MISMATCH` |
 | `DuplicateCheck` | `{}` | Skipped if `isDuplicate` is undefined; fails if true | `DUPLICATE` |
 | `VerdictCheck` | `{allowedFlags:string[], requireAllAllowedFlags:boolean, requireCountryMatch:boolean}` | Skipped if the verdict is undefined. Passes if `REAL`. Fails if `OTHER` (a value the adapter didn't recognise). If `FAKE`, it passes only when the flags are non-empty **and** all are in `allowedFlags` **and** (if `requireAllAllowedFlags`) every allowed flag is raised **and** (if `requireCountryMatch`) the country is known and equals `expectedCountry`. Today's Verisoul rule uses both options. | `VERDICT_FAKE`, `VERDICT_OTHER` |
@@ -396,7 +395,7 @@ export const defaultChecks: CheckMap = {
 ```
 The engine runs `checks[config.type].run(...)`; PolicyService validates params with `checks[type].paramsSchema`. Because it is a `Record<CheckType, …>`, **TypeScript refuses to compile if a check type has no entry**. A test checks each entry sits under its own type. Tests swap in fakes with `{ ...defaultChecks, SCORE: fake }`.
 
-A new check means one new class, one line in `defaultChecks`, and one value added to `CheckType` and the `check_type` ENUM.
+A new check means one new class, one line in `defaultChecks`, and one value added to `CheckType`.
 
 ### 4.4 Infrastructure: `repositories/`, `db/`, `clients/`, `config/`, `logging/`
 
@@ -405,8 +404,7 @@ A new check means one new class, one line in `defaultChecks`, and one value adde
 findApiKey(keyHash: string): Promise<{ key: ApiKeyRow; requester: Requester } | null>
 findRequesterByCode(code: string): Promise<Requester | null>
 findCountry(iso: string): Promise<{ id: number; isActive: boolean } | null>
-loadPolicyRows(requesterId: number, isoCodes: string[]): Promise<PolicyRow[]>   // joined with providers
-loadChecks(providerIds: number[], flow: Flow): Promise<CheckRow[]>
+loadPolicyRows(requesterId: number, isoCodes: string[]): Promise<PolicyRow[]>   // with their checks, joined with providers
 loadRateLimits(providerIds: number[]): Promise<RateLimitRow[]>
 activeProviderCodes(): Promise<string[]>
 touchApiKey(id: number, at: Date): Promise<void>
@@ -589,7 +587,7 @@ Unit tests sit next to the file they test. Integration tests (real MySQL) live i
 1. Create `providers/<code>/<Name>verifier.ts extends BaseVerifier`, implementing `callApi`, `mapResponse` and `clientAssets`. Add fixtures and a test.
 2. Add its env vars to `env.ts` and `.env.example`.
 3. Add one `registry.register(...)` line in `container.ts`.
-4. SQL: insert a `providers` row, its `provider_checks` rows, optionally `provider_rate_limits`, and `policies` rows in **SHADOW** mode.
+4. SQL: insert a `providers` row, optionally `provider_rate_limits`, and `policies` rows with their checks in **SHADOW** mode.
 5. Deploy, compare its results with the ENFORCE provider's, then switch the policy to ENFORCE.
 
 **No other file changes.** If a change to another file seems necessary, the abstraction is leaking: raise it in review.
