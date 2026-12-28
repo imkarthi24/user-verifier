@@ -50,7 +50,7 @@ CREATE TABLE requesters (
   code             VARCHAR(32)  NOT NULL COMMENT 'e.g. TPSWEB, MDFLSS, TPS_REG, MDFL_REG',
   name             VARCHAR(100) NOT NULL,
   description      TEXT         NULL,
-  flow             ENUM('SURVEY','REGISTRATION') NOT NULL COMMENT 'Selects which provider_checks apply',
+  flow             ENUM('SURVEY','REGISTRATION') NOT NULL COMMENT 'What this requester verifies; one flow per requester',
   allowed_origins  JSON         NULL COMMENT 'CORS origins for /client/config',
   is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
   created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -120,32 +120,13 @@ CREATE TABLE provider_rate_limits (
   CONSTRAINT fk_provider_rate_limits_updated_by FOREIGN KEY (updated_by)  REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE provider_checks (
-  id           INT UNSIGNED     NOT NULL AUTO_INCREMENT,
-  provider_id  INT UNSIGNED     NOT NULL,
-  flow         ENUM('SURVEY','REGISTRATION') NOT NULL,
-  check_type   ENUM('SCORE','COUNTRY','DUPLICATE','VERDICT') NOT NULL,
-  params       JSON             NULL COMMENT 'Shape depends on check_type; validated by zod at load',
-  sort_order   TINYINT UNSIGNED NOT NULL DEFAULT 0,
-  is_active    BOOLEAN          NOT NULL DEFAULT TRUE,
-  created_at   DATETIME(3)      NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  created_by   INT UNSIGNED     NULL,
-  updated_at   DATETIME(3)      NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-  updated_by   INT UNSIGNED     NULL,
-  PRIMARY KEY (id),
-  KEY ix_provider_checks_lookup (provider_id, flow, is_active),
-  CONSTRAINT fk_provider_checks_provider   FOREIGN KEY (provider_id) REFERENCES providers (id),
-  CONSTRAINT fk_provider_checks_created_by FOREIGN KEY (created_by)  REFERENCES users (id),
-  CONSTRAINT fk_provider_checks_updated_by FOREIGN KEY (updated_by)  REFERENCES users (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
 CREATE TABLE policies (
   id                   INT UNSIGNED  NOT NULL AUTO_INCREMENT,
   requester_id         INT UNSIGNED  NOT NULL,
   country_id           INT UNSIGNED  NOT NULL COMMENT 'ZZ row = default for this requester',
   provider_id          INT UNSIGNED  NOT NULL,
   mode                 ENUM('ENFORCE','SHADOW','OFF') NOT NULL,
-  score_threshold_cap  DECIMAL(5,2)  NULL COMMENT 'Overrides the SCORE check cap in this market',
+  checks               JSON          NOT NULL COMMENT '[{"type","params"}], run in this order; validated by zod at load',
   version              INT UNSIGNED  NOT NULL DEFAULT 1 COMMENT '+1 on every change',
   created_at           DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   created_by           INT UNSIGNED  NULL,
@@ -155,7 +136,8 @@ CREATE TABLE policies (
   UNIQUE KEY uq_policies_requester_country_provider (requester_id, country_id, provider_id),
   KEY ix_policies_country (country_id),
   KEY ix_policies_provider (provider_id),
-  CONSTRAINT chk_policies_cap CHECK (score_threshold_cap IS NULL OR score_threshold_cap BETWEEN 0 AND 100),
+  -- An active policy without checks would pass everyone.
+  CONSTRAINT chk_policies_checks CHECK (JSON_TYPE(checks) = 'ARRAY' AND (mode = 'OFF' OR JSON_LENGTH(checks) > 0)),
   CONSTRAINT fk_policies_requester  FOREIGN KEY (requester_id) REFERENCES requesters (id),
   CONSTRAINT fk_policies_country    FOREIGN KEY (country_id)   REFERENCES countries (id),
   CONSTRAINT fk_policies_provider   FOREIGN KEY (provider_id)  REFERENCES providers (id),
@@ -256,4 +238,4 @@ CREATE TABLE provider_raw_responses (
 
 -- migrate:down
 DROP TABLE IF EXISTS provider_raw_responses, provider_results, verification_requests, rate_limit_counters,
-  policies, provider_checks, provider_rate_limits, providers, requester_api_keys, requesters, countries, users;
+  policies, provider_rate_limits, providers, requester_api_keys, requesters, countries, users;
