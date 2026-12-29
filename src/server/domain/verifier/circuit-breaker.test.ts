@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { FakeClock } from '../../shared/clock';
-import { CircuitBreaker } from './circuit-breaker';
+import { CircuitBreaker, CircuitBreakers } from './circuit-breaker';
 
 const options = { windowMs: 30_000, failureRatio: 0.5, minCalls: 4, openMs: 10_000 };
 
@@ -104,4 +104,14 @@ describe('CircuitBreaker', () => {
     clock.advance(1);
     expect(breaker.canCall()).toBe(true);
   });
+});
+
+it('CircuitBreakers: one requester opening its breaker does not affect another', () => {
+  const clock = new FakeClock();
+  const breakers = new CircuitBreakers(
+    () => new CircuitBreaker({ windowMs: 1000, failureRatio: 0.5, minCalls: 1, openMs: 1000 }, clock),
+  );
+  breakers.for('TPSWEB').record(false);
+  expect(breakers.for('TPSWEB').canCall()).toBe(false);
+  expect(breakers.for('MDFLSS').canCall()).toBe(true);
 });

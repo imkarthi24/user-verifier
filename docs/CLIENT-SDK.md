@@ -157,7 +157,7 @@ Request:
 | Key | Held by | Seen by the browser? |
 |---|---|---|
 | **Our API key** (one or more per requester; we store only a SHA-256 hash) | The caller's **server** (Azure Key Vault or app settings) | **Never.** Used only server to server over HTTPS. |
-| Verisoul API key, RD private key | **Our server** (App Service settings) | **Never** |
+| Verisoul API key, RD private key (each requester has its own) | **Our server** (Azure Key Vault) | **Never** |
 | Verisoul project ID, RD publishable key | Put into `sdk.js` | Yes. Public by design. |
 
 Rules for callers:
@@ -254,7 +254,7 @@ A missing token → that provider is `SKIPPED / NO_TOKEN` (fail-open), as before
 - **Only accept traffic from our Front Door:** access restriction on the `AzureFrontDoor.Backend` service tag **and** a check that the `X-Azure-FDID` header equals our Front Door's ID (the service tag alone covers every Front Door, including other people's).
 - Read the visitor's IP from `X-Azure-ClientIP` (trusted only because of the rule above).
 - At least **2 instances**; **Always On**; **health check** on `/health`; **ARR affinity off** (nothing is tied to an instance).
-- Runs the Next.js standalone build as a long-running Node server. Provider secrets live in App Service settings (or Key Vault references), never in code.
+- Runs the Next.js standalone build as a long-running Node server. Vendor keys live in Azure Key Vault, read with the App Service's managed identity, never in code or app settings.
 
 ---
 
@@ -267,6 +267,7 @@ A missing token → that provider is `SKIPPED / NO_TOKEN` (fail-open), as before
 | One vendor SDK fails in the browser | That provider has no token → `SKIPPED / NO_TOKEN` → VALID for that provider; others still decide |
 | `/v1/verify` slow or failing | Script's time limit → `onDone()`; if the server finishes later, the caller may still see `COMPLETED` on its GET; otherwise VALID |
 | A vendor errors or times out on our side | `ERROR` / `TIMEOUT` → VALID for that provider (fail-open) |
+| A requester's vendor keys are missing or invalid | `SKIPPED / NO_CREDENTIALS` → VALID for that provider, plus an error in our log |
 | Caller's GET fails | VALID |
 
 Users who block vendor SDKs pass, as they do today. That is an accepted trade-off of fail-open.

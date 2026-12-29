@@ -44,7 +44,7 @@ FROM (
     {"type": "COUNTRY", "params": {"when": "GEO_LOCK_ONLY"}}
   ]' AS checks
   UNION ALL SELECT 'SURVEY', 'verisoul', 'SHADOW', '[
-    {"type": "SCORE", "params": {"direction": "AT_LEAST", "cap": 75}}
+    {"type": "VERDICT", "params": {"allowedFlags": ["vpn", "location_spoofing"], "requireAllAllowedFlags": true, "requireCountryMatch": true}}
   ]'
   UNION ALL SELECT 'REGISTRATION', 'verisoul', 'ENFORCE', '[
     {"type": "VERDICT", "params": {"allowedFlags": ["vpn", "location_spoofing"], "requireAllAllowedFlags": true, "requireCountryMatch": true}}

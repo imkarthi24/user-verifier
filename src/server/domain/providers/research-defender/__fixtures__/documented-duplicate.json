@@ -1,0 +1,22 @@
+{
+  "Respondent": {
+    "threat_potential_score": "23",
+    "country": "United States",
+    "country_code": "US",
+    "respondent_risk": 0,
+    "respondent_ud": "4489560a-507f-468a-ae4b-d81ea80fab5d",
+    "time_zone": "America/Chicago"
+  },
+  "Surveys": [
+    {
+      "flag": 1,
+      "duplicate_initial_ud": "481cd5cf-88f1-44c2-8292-6b779b8a3a8e",
+      "duplicate_potential": "high",
+      "duplicate_score": "100",
+      "country_mismatch": 0,
+      "failure_reason": "02",
+      "days_flag": 1,
+      "days_difference": 0
+    }
+  ]
+}

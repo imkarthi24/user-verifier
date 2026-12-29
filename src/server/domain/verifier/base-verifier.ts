@@ -1,18 +1,19 @@
 import { type HttpClient, HttpError } from '../../clients/http-client';
 import type { Clock } from '../../shared/clock';
 import type { Logger } from '../../logging/logger';
-import type { NormalizedResult, VerifyContext } from '../types';
-import type { CircuitBreaker } from './circuit-breaker';
+import type { z } from 'zod';
+import type { Credentials, NormalizedResult, VerifyContext } from '../types';
+import type { CircuitBreakers } from './circuit-breaker';
 import { describeError, isVendorFailure, ProviderTimeoutError } from './failures';
 import { errorResult, skippedResult } from './results';
-import type { ClientAsset, Verifier, VerifyOptions } from './verifier';
+import type { BrowserLoader, Verifier, VerifyOptions } from './verifier';
 import { withTimeout } from './with-timeout';
 
 const RETRY_DELAY_MS = 300;
 
 export interface BaseVerifierDeps {
   http: HttpClient;
-  breaker: CircuitBreaker; // this provider's own instance
+  breakers: Pick<CircuitBreakers, 'for'>; // this provider's own, one per requester
   clock: Clock;
   log: Logger; // a child logger that already carries { provider }
 }
@@ -39,10 +40,11 @@ interface AttemptOutcome {
 
 /**
  * Template method: shared provider plumbing, written once. Spec: docs/CLASS-ARCHITECTURE.md §4.3.
- * Adapters implement ONLY callApi, mapResponse and clientAssets (and may override isRetryable).
+ * Adapters implement ONLY callApi, mapResponse and browserLoader (and may override isRetryable).
  */
 export abstract class BaseVerifier implements Verifier {
   abstract readonly code: string;
+  abstract readonly credentialsSchema: z.ZodType<Credentials>;
 
   constructor(protected readonly deps: BaseVerifierDeps) {}
 
@@ -58,8 +60,9 @@ export abstract class BaseVerifier implements Verifier {
    *  6. NEVER throws
    */
   async verify(ctx: VerifyContext, { timeoutMs, maxRetries }: VerifyOptions): Promise<NormalizedResult> {
-    const { breaker, clock } = this.deps;
-    if (!breaker.canCall()) return this.logged(skippedResult('CIRCUIT_OPEN'));
+    const { breakers, clock } = this.deps;
+    const breaker = breakers.for(ctx.requesterCode);
+    if (!breaker.canCall()) return this.logged(ctx, skippedResult('CIRCUIT_OPEN'));
 
     const startedAt = clock.nowMs();
     for (let attemptCount = 1; ; attemptCount++) {
@@ -72,13 +75,13 @@ export abstract class BaseVerifier implements Verifier {
       breaker.record(vendorHealthy);
       // Covers all attempts and waits. Never negative (the column is unsigned), even if the clock is adjusted.
       const latencyMs = Math.max(0, clock.nowMs() - startedAt);
-      return this.logged({ ...result, attemptCount, latencyMs });
+      return this.logged(ctx, { ...result, attemptCount, latencyMs });
     }
   }
 
-  abstract clientAssets(): ClientAsset[];
+  abstract browserLoader(credentials: Credentials): BrowserLoader;
 
-  /** Call the vendor. Throw HttpError (clients/http-client) for a non-2xx response. */
+  /** Call the vendor. Pass the response through assertOk() so a non-2xx becomes an HttpError. */
   protected abstract callApi(ctx: VerifyContext, signal: AbortSignal): Promise<ApiCallResult>;
 
   /** Translate the vendor body into the common fields. Throw if the shape is unexpected. Map 'WW'/'' country to undefined. */
@@ -133,9 +136,9 @@ export abstract class BaseVerifier implements Verifier {
   }
 
   /** Logs chosen fields only: raw may contain personal data. */
-  private logged(result: NormalizedResult): NormalizedResult {
+  private logged({ requesterCode }: VerifyContext, result: NormalizedResult): NormalizedResult {
     const { status, skipReason, httpStatus, latencyMs, attemptCount, errorMessage } = result;
-    const line = { status, skipReason, httpStatus, latencyMs, attempts: attemptCount, errorMessage };
+    const line = { requester: requesterCode, status, skipReason, httpStatus, latencyMs, attempts: attemptCount, errorMessage };
     if (status === 'OK') this.deps.log.info(line, 'provider call');
     else this.deps.log.warn(line, 'provider call');
     return result;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SecretStore } from '../clients/secret-store';
 
 /**
  * THE ONLY FILE THAT READS process.env.
@@ -6,38 +7,31 @@ import { z } from 'zod';
  * Variable list: docs/DB-SCHEMA.md "Provider connection settings".
  */
 
-const optional = z.string().trim().min(1).optional();
-
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DATABASE_URL: z.string().min(1),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
-  VERISOUL_API_URL: z.url().optional(),
-  VERISOUL_API_KEY: optional,
-  VERISOUL_PUBLIC_KEY: optional,
-  VERISOUL_PROJECT_ID: optional,
-  VERISOUL_ENV: z.enum(['sandbox', 'prod']).optional(),
+  // Where the vendor keys are. Not set = local development: they are read from VENDOR_* variables.
+  KEY_VAULT_URL: z.url({ protocol: /^https$/ }).optional(),
 
-  RESEARCH_DEFENDER_API_URL: z.url().optional(),
-  RESEARCH_DEFENDER_API_KEY: optional,
-  RESEARCH_DEFENDER_PUBLIC_KEY: optional,
+  VERISOUL_API_URL: z.url().optional(),
+  // A host, optionally with a path; no https://
+  VERISOUL_SDK_HOST: z.string().regex(/^[a-z0-9.-]+(\/[\w.-]+)*$/i, 'must be a host such as sandbox.js.verisoul.ai').optional(),
+
+  RESEARCH_DEFENDER_ENV: z.enum(['staging', 'prod']).optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
 
+/** Settings shared by all requesters. Each requester's own keys come from VendorCredentials. */
 export interface VerisoulConfig {
   apiUrl: string;
-  apiKey: string;
-  publicKey: string;
-  projectId: string;
-  env: 'sandbox' | 'prod';
+  sdkHost: string;
 }
 
 export interface ResearchDefenderConfig {
-  apiUrl: string;
-  apiKey: string;
-  publicKey: string;
+  env: 'staging' | 'prod';
 }
 
 /** A provider is configured only when ALL of its variables are set. Unconfigured = no adapter registered. */
@@ -66,15 +60,10 @@ export function getProviderConfig(): ProviderConfig {
     cachedProviders = {
       verisoul: allOrNothing('VERISOUL', {
         apiUrl: e.VERISOUL_API_URL,
-        apiKey: e.VERISOUL_API_KEY,
-        publicKey: e.VERISOUL_PUBLIC_KEY,
-        projectId: e.VERISOUL_PROJECT_ID,
-        env: e.VERISOUL_ENV,
+        sdkHost: e.VERISOUL_SDK_HOST,
       }),
       research_defender: allOrNothing('RESEARCH_DEFENDER', {
-        apiUrl: e.RESEARCH_DEFENDER_API_URL,
-        apiKey: e.RESEARCH_DEFENDER_API_KEY,
-        publicKey: e.RESEARCH_DEFENDER_PUBLIC_KEY,
+        env: e.RESEARCH_DEFENDER_ENV,
       }),
     };
   }
@@ -93,6 +82,11 @@ function allOrNothing<T extends Record<string, string | undefined>>(
   }
   return values as { [K in keyof T]: NonNullable<T[K]> };
 }
+
+/** Local development only: vendor-verisoul-tpsweb → VENDOR_VERISOUL_TPSWEB. */
+export const envSecretStore: SecretStore = {
+  get: async (name) => process.env[name.toUpperCase().replaceAll('-', '_')] || null,
+};
 
 /** For tests only. */
 export function resetEnvCache(): void {

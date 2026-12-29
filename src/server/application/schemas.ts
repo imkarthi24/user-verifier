@@ -13,6 +13,9 @@ export const VerificationRequestSchema = z
     platform: z.enum(['WEB', 'MOBILE_WEB', 'APP']).default('WEB'),
     projectId: z.number().int().positive().optional(),
     campaignId: z.number().int().positive().optional(),
+    panelistId: z.number().int().positive().optional(),
+    sampleId: z.number().int().positive().optional(),
+    uniqueId: z.string().min(1).max(64).optional(),
     respondentId: z.string().min(1).max(64).optional(),
     requestType: z.string().min(1).max(32).optional(),
     dfpScore: z.number().min(0).max(100).optional(),
@@ -24,7 +27,10 @@ export const VerificationRequestSchema = z
       .optional()
       .transform((s) => s?.slice(0, 512)), // truncate, don't reject: long UAs are legitimate
     retryCount: z.number().int().min(0).max(10).default(0),
-    tokens: z.record(z.string().min(1).max(32), z.string().min(1).max(1024)).default({}),
+    // provider code → what its browser loader returned, e.g. { verisoul: { sessionId } }
+    tokens: z
+      .record(z.string().min(1).max(32), z.record(z.string().min(1).max(32), z.string().min(1).max(4096)))
+      .default({}),
   })
   .strict();
 

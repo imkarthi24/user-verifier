@@ -40,7 +40,7 @@ All master/config tables also have `created_by` / `updated_by` → `users.id`. T
 | `Requester` | `requesters` + new **`requester_api_keys`** | Callers must authenticate. Several keys per requester allow rotation without downtime. |
 | (missing; referenced by `Policy.country_id`) | **`countries`** | The FK target for markets. |
 | `Providers` | `providers` | Adds `timeout_ms`, `max_retries`, `on_error`. |
-| `Provider_profile` (api_url, **auth_token**) | **Removed.** Provider env vars, validated at startup (§3.B) | **No secrets in the DB.** None of these values changes without a deploy, so they don't need a table. |
+| `Provider_profile` (api_url, **auth_token**) | **Removed.** Shared settings are env vars; each requester's keys are in Azure Key Vault (§3.B) | **No secrets in the DB.** |
 | `Rate Limit` | `provider_rate_limits` + new **`rate_limit_counters`** | The counters need somewhere to live. With no Redis, MySQL holds them. |
 | `Policy.threshold_value` | **`policies.checks`** (JSON) | One int can't express the score direction, country, duplicate or verdict rules. The threshold is the `cap` of the policy's SCORE check. |
 | `Policy.is_active` + `is_decision_maker` | `policies.mode` ENUM(ENFORCE, SHADOW, OFF) | One column, so invalid combinations are impossible. |
@@ -161,32 +161,49 @@ One row per vendor. `code` must match the adapter's key in the code registry.
 | is_active | BOOLEAN | N | default TRUE. FALSE = globally disabled, whatever the policy says |
 | audit columns | | | |
 
-#### Provider connection settings: env vars, not a table
-The ER diagram's `Provider_profile` table has been **removed**. A provider's API URL, secret key, public key and fixed settings are **environment variables**. They are read and validated once at startup.
+#### Provider connection settings: env vars and Key Vault, not a table
+The ER diagram's `Provider_profile` table has been **removed**. Settings shared by all requesters (URLs, environment) are **environment variables**, read and validated once at startup. Each requester's vendor keys are in **Azure Key Vault** (below).
 
-Why env vars: none of these values needs to change without a deploy. Each deployment (local, staging, production) is one environment, so it simply gets its own values. Adding a provider needs a deploy anyway, for its adapter code. Config that *does* change at runtime stays in tables: `policies` (with their checks) and `provider_rate_limits`.
+Why env vars for the shared settings: none of these values needs to change without a deploy. Each deployment (local, staging, production) is one environment, so it simply gets its own values. Adding a provider needs a deploy anyway, for its adapter code. Config that *does* change at runtime stays in tables: `policies` (with their checks) and `provider_rate_limits`.
 
 | Variable | Secret? | Example | Used for |
 |---|---|---|---|
 | `VERISOUL_API_URL` | No | `https://api.sandbox.verisoul.ai` (prod: `https://api.prod.verisoul.ai`) | Server-side `session/authenticate` |
-| `VERISOUL_API_KEY` | **Yes** | `...` | Server-side API calls (`x-api-key` header) |
-| `VERISOUL_PROJECT_ID` | No | `00000000-0000-...` | Browser SDK (`verisoul-project-id` attribute), put into `/v1/sdk.js` |
-| `VERISOUL_SDK_HOST` | No | `js.verisoul.ai/sandbox` | Browser SDK script host (`https://{host}/bundle.js`) |
+| `VERISOUL_SDK_HOST` | No | `sandbox.js.verisoul.ai` (prod: `js.verisoul.ai`) | Browser SDK script host (`https://{host}/bundle.js`) |
 | `RESEARCH_DEFENDER_ENV` | No | `staging` \| `prod` | Selects `https://{env}.rtymgt.com` for both the browser script and the server search |
-| `RESEARCH_DEFENDER_PUBLISHABLE_KEY` | No | `...` | Browser: `init()` and `get_token`, put into `/v1/sdk.js` |
-| `RESEARCH_DEFENDER_PRIVATE_KEY` | **Yes** | `...` | Server-side v3 search (in the URL path: **never log that URL**). The current key was exposed in browser JS: **use a rotated key.** |
+| `KEY_VAULT_URL` | No | `https://<vault>.vault.azure.net` | Where the vendor keys are. Not set = read them from `VENDOR_*` variables (local development) |
 
-This is the **agreed** list (2026-12-23). `config/env.ts` and `.env.example` still use the older names (`VERISOUL_PUBLIC_KEY`, `VERISOUL_ENV`, `RESEARCH_DEFENDER_API_URL`, `_API_KEY`, `_PUBLIC_KEY`) and change when coding resumes.
+`config/env.ts` and `.env.example` use exactly these names.
 
 Rules:
 - **Pattern:** `<PROVIDER_CODE_UPPER>_<SETTING>`, where the provider code matches `providers.code` (`research_defender` → `RESEARCH_DEFENDER_…`).
 - **Validated with zod at startup** in `src/server/config/env.ts`. If a variable is missing or malformed, the app refuses to start. Only that file reads `process.env`; everything else imports the typed config.
 - **Never prefix a provider variable with `NEXT_PUBLIC_`.** Next.js bundles those into browser code. Public values reach the browser only through `/v1/sdk.js`.
 - **Commit `.env.example`** with the names and dummy values. Never commit `.env`.
-- **Changing a key means a restart or redeploy.** That's fine for vendor key rotation (a few times a year).
 - An active `providers` row with no adapter or no env config is a **startup error**, not a runtime one.
 
+#### Vendor keys: one Key Vault secret per provider and requester
+Each requester has its own account at each vendor. A secret holds that account's keys as JSON:
+
+| Secret name | Value |
+|---|---|
+| `vendor-verisoul-<requester>` | `{"apiKey":"…","projectId":"…"}` |
+| `vendor-research-defender-<requester>` | `{"publishableKey":"…","privateKey":"…"}` |
+
+The name is built from `providers.code` and `requesters.code`: lower case, with `_` written as `-` (Key Vault doesn't allow `_`). `TPS_REG` → `vendor-verisoul-tps-reg`. No table is needed.
+
+- **Secret:** `apiKey` and `privateKey`. RD's private key is part of the search URL, so **never log that URL**. RD's current key was exposed in browser JS: **use a rotated key.** **Public:** `projectId` and `publishableKey`, which go into `/v1/sdk.js`.
+- **Setting one:** put the JSON in a file, so the key doesn't end up in the shell history, then delete the file:
+  `az keyvault secret set --vault-name <vault> --name vendor-verisoul-tpsweb --file key.json`
+- **Access:** the App Service's managed identity needs the role *Key Vault Secrets User*. There is no password to configure.
+- **Locally:** leave `KEY_VAULT_URL` unset and put the same JSON in `.env`. The variable is the secret's name in upper case with `_`: `VENDOR_VERISOUL_TPSWEB`.
+- **Changes** are picked up within 5 minutes, with no restart. A secret that was missing is looked up again after 30 s.
+- **Missing or invalid keys:** the provider is `SKIPPED / NO_CREDENTIALS` (so it counts as VALID) and an error is logged. Another requester's keys are never used.
+- **Key Vault unreachable, or a new value is invalid:** the last good keys are used for up to an hour. To stop a key at once, revoke it at the vendor.
+
 #### `provider_rate_limits`
+A limit is shared by **all requesters**: Verisoul's 250,000 per day is the total, although each requester has its own vendor keys.
+
 Optional. **No active row means no limit and no counting.** More than one row is allowed, e.g. a per-minute limit and a per-day limit.
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -201,7 +218,7 @@ Optional. **No active row means no limit and no counting.** More than one row is
 INDEX `(provider_id, is_active)`.
 
 #### Browser loaders: in code, not in a table
-The ER diagram's `js_assets` table has been **removed**. Each provider's browser code (how to load its SDK and get a token) is a small loader kept next to its adapter in code, and its public settings come from the provider env vars. `GET /v1/sdk.js` combines the loaders of the providers that policy enables for a requester and market. Full design: [CLIENT-SDK.md §6](CLIENT-SDK.md#6-the-browser-script).
+The ER diagram's `js_assets` table has been **removed**. Each provider's browser code (how to load its SDK and get a token) is a small loader kept next to its adapter in code, and its public settings come from the provider env vars and the requester's vendor keys. `GET /v1/sdk.js` combines the loaders of the providers that policy enables for a requester and market. Full design: [CLIENT-SDK.md §6](CLIENT-SDK.md#6-the-browser-script).
 
 Why not a table: **which** providers to load already comes from `policies`; the loader code and script URLs change only with the adapter code, so a table would mean a deploy *plus* a manual SQL update that can drift out of sync. Vendor SDKs load from the vendor's own host, because vendors patch them for detection changes.
 
@@ -244,7 +261,7 @@ CHECK `chk_policies_checks`: `checks` is an array, and is empty only when `mode`
 | flow | provider | mode | checks |
 |---|---|---|---|
 | SURVEY | research_defender | ENFORCE | the three above |
-| SURVEY | verisoul | SHADOW | `[{"type":"SCORE","params":{"direction":"AT_LEAST","cap":75}}]` |
+| SURVEY | verisoul | SHADOW | `[{"type":"VERDICT","params":{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}}]` |
 | REGISTRATION | verisoul | ENFORCE | `[{"type":"VERDICT","params":{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}}]` |
 | REGISTRATION | research_defender | OFF | `[]` |
 
@@ -325,7 +342,7 @@ One row per provider that was **considered** (ENFORCE or SHADOW), including prov
 | provider_id | INT UNSIGNED FK → providers | N | |
 | mode | ENUM('ENFORCE','SHADOW') | N | Mode at the time of the call |
 | status | ENUM('OK','ERROR','TIMEOUT','SKIPPED') | N | |
-| skip_reason | ENUM('RATE_LIMITED','NO_TOKEN','CIRCUIT_OPEN') | Y | Set only when SKIPPED |
+| skip_reason | ENUM('RATE_LIMITED','NO_TOKEN','NO_CREDENTIALS','CIRCUIT_OPEN') | Y | Set only when SKIPPED |
 | provider_reference | VARCHAR(128) | Y | Verisoul session id or RD request id, for looking up the call in the vendor's dashboard |
 | score | DECIMAL(5,2) | Y | Normalized 0–100 |
 | threshold_used | DECIMAL(5,2) | Y | The threshold the SCORE check compared against |
@@ -458,7 +475,6 @@ Hot paths change accordingly: Q4 becomes **one insert** at creation, plus at com
 
 | Change | Rows |
 |---|---|
-| Verisoul checks on SURVEY policies become the verdict rule | `[{"type":"VERDICT","params":{"allowedFlags":["vpn","location_spoofing"],"requireAllAllowedFlags":true,"requireCountryMatch":true}}]` replaces the SCORE check |
 | COUNTRY check removed from the RD policies | Geo lock stays in TPS and MDFL for now |
 | Registration requesters | `TPS_REG`, `MDFL_REG` and their policies removed (or all OFF) |
 | `allowed_origins` | Filled with the callers' real page origins |

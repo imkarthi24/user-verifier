@@ -19,6 +19,8 @@ Open decisions, and decisions made recently with their outcome. Each entry says 
 | 3 | [Unknown market: 400 or use `ZZ`](#3-unknown-market-400-or-use-zz-decided) | 2026-12-24 | Use the `ZZ` policies; 400 only for a deactivated market |
 | 4 | [Registration requesters](#4-registration-requesters-decided) | 2026-12-23 | Out of scope for the first release |
 | 9 | [Admin UI: who uses it, and how they sign in](#9-admin-ui-who-uses-it-and-how-they-sign-in-decided) | 2026-12-23 | Admins who manage all configuration; sign-in with the `users` table; no change history |
+| 10 | [Which Verisoul API](#10-which-verisoul-api-decided) | 2026-12-28 | Keep `/session/authenticate` for now. **It stops working after 2027-03-31** |
+| 11 | [Vendor keys per requester](#11-vendor-keys-per-requester-decided) | 2026-12-28 | Each requester's keys in Azure Key Vault; rate limits shared by all requesters |
 | 7 | [Rules for the first release](#7-rules-for-the-first-release-decided) | 2026-12-23 | Match today's behaviour exactly |
 
 ---
@@ -77,8 +79,8 @@ The design assumes callers treat **anything other than `COMPLETED`** (`PENDING`,
 |---|---|---|
 | Can TPS and MDFL make one server call (`POST /v1/verifications`) before showing the validation page? | TPS / MDFL teams | Phase 6 |
 | Callers' page origins (for `allowed_origins`) and server outbound IPs (for the optional WAF rule) | TPS / MDFL teams | Task 5a |
-| Do RD v3 search responses include `country_code` (needed for geo lock)? How long is an RD token valid, and is it single-use? | RD (or the sandbox) | Task 3b |
-| Does Verisoul bill per browser session or per server-side lookup? How long is a session id valid? Can a project be restricted to domains? | Verisoul | Task 3a |
+| Do RD v3 search responses include `country_code` (needed for geo lock)? RD documents it for v4 only. (Answered by RD's docs: a token works **once**.) | RD (or staging) | Finishing 3b |
+| Does Verisoul bill per browser session or per server-side lookup? Can a project be restricted to domains? (Answered by their docs: a session can be scored for 48 hours.) | Verisoul | Phase 6 |
 | Front Door tier (Premium is needed for WAF bot rules) | Azure / ops | Task 5a |
 
 ## 7. Rules for the first release (decided)
@@ -90,7 +92,7 @@ The design assumes callers treat **anything other than `COMPLETED`** (`PENDING`,
 - **Geo lock stays in TPS and MDFL**; we return `country`.
 - Registration out of scope (decision 4).
 
-Code and seed changes this implies (when coding resumes): `VerdictCheck` gains a "require all allowed flags" option and treats an unknown verdict as failing; the seed's Verisoul SURVEY check becomes VERDICT; the RD COUNTRY check row is removed.
+Code and seed changes this implies (when coding resumes): `VerdictCheck` gains a "require all allowed flags" option and treats an unknown verdict as failing; the seed's Verisoul SURVEY check becomes VERDICT (done in 3a); the RD COUNTRY check row is removed.
 
 ## 8. Old reporting tables and other RD flows
 
@@ -106,3 +108,19 @@ From [RD-VERISOUL-REFERENCE.md §9](RD-VERISOUL-REFERENCE.md#9-what-this-means-f
 - **Who:** an admin who manages the configuration of the whole service. Access is not split by requester, and the calling teams don't get logins.
 - **Sign-in:** email and password, using the existing `users` table.
 - **Change history:** not needed. The audit columns show who last changed a row, and when; earlier values are not kept. `policy_snapshot` on each verification still shows which modes were in effect at the time.
+
+## 10. Which Verisoul API (decided)
+
+**Decided 2026-12-28: keep using `POST /session/authenticate`**, the API the calling apps use today, so results are like-for-like.
+
+- **Deadline:** Verisoul supports this API [until 31 March 2027](https://docs.verisoul.ai/integration/migration). After that every call fails, and with fail-open every respondent passes the Verisoul check. The adapter must move to `POST /v1/predict/user` (host `api.verisoul.com`) before then.
+- **Effort:** the change stays inside `providers/verisoul/` plus `VERISOUL_API_URL`. API keys and project IDs stay the same, and v1 accepts sessions from the current script tag.
+- **What needs care:** v1 has no true/false risk signals, only scores and different signal names, so the verdict rule (`vpn` and `location_spoofing`, nothing else) needs a cut-off. Compare both APIs on the same sessions first.
+
+## 11. Vendor keys per requester (decided)
+
+**Decided 2026-12-28.** Each requester has its own Verisoul and RD keys, stored in **Azure Key Vault**: one secret per provider and requester. Details in [DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration).
+
+- **Rate limits stay shared:** the 250,000 per day for Verisoul is the total across all requesters.
+- **Not chosen:** one env variable per requester (every new requester needs a deploy), and encrypted keys in our database.
+- **To check with the vendors, if it matters:** with separate accounts, a vendor may not recognise the same person across two requesters.

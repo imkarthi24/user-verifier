@@ -7,7 +7,7 @@ import { Orchestrator } from '../domain/orchestrator/orchestrator';
 import { FakeVerifier } from '../domain/providers/fake/fake-verifier';
 import { VerifierRegistry } from '../domain/verifier/verifier-registry';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
-import type { ProviderPlan, VerificationRecordToSave } from '../domain/types';
+import type { ProviderPlan, VerificationInput, VerificationRecordToSave } from '../domain/types';
 import { FakeClock } from '../shared/clock';
 import { silentLogger } from '../logging/logger';
 import { aPlan, aPolicy, aRequester, anInput } from '../testing/builders';
@@ -34,6 +34,7 @@ function setup(opts: {
   verifiers: FakeVerifier[];
   rateLimitAllows?: boolean;
   saveFails?: boolean;
+  noKeysFor?: string;
 }) {
   const registry = new VerifierRegistry();
   opts.verifiers.forEach((v) => registry.register(v));
@@ -44,6 +45,7 @@ function setup(opts: {
   };
   const service = new VerificationService({
     policy: { resolve: vi.fn(async () => aPolicy(opts.plans)) },
+    credentials: { get: async (provider, req) => (provider === opts.noKeysFor ? null : { key: `${provider}-${req}` }) },
     rateLimiter,
     orchestrator: new Orchestrator(registry, silentLogger),
     engine: new DecisionEngine({ ...defaultChecks, SCORE: minScoreCheck }),
@@ -76,7 +78,8 @@ describe('VerificationService (pipeline wiring)', () => {
       providers: [{ provider: 'verisoul', mode: 'ENFORCE', status: 'OK', decision: 'VALID', score: 80 }],
     });
     expect(saved).toHaveLength(1);
-    expect(verisoul.calls[0]?.ctx.token).toBe('tok-v');
+    expect(verisoul.calls[0]?.ctx.clientData).toEqual({ sessionId: 'ses-v' });
+    expect(verisoul.calls[0]?.ctx).toMatchObject({ requesterCode: 'TPSWEB', credentials: { key: 'verisoul-TPSWEB' } });
   });
 
   it('returns INVALID with a provider-prefixed reason when an ENFORCE provider fails a check', async () => {
@@ -131,15 +134,31 @@ describe('VerificationService (pipeline wiring)', () => {
     expect(res.providers[0]?.status).toBe('ERROR');
   });
 
-  it('skips a provider with no token without spending rate-limit quota', async () => {
+  it.each<{ name: string; tokens: VerificationInput['tokens'] }>([
+    { name: 'no token', tokens: {} },
+    { name: 'an empty token object', tokens: { verisoul: {} } },
+  ])('skips a provider with $name without spending rate-limit quota', async ({ tokens }) => {
     const verisoul = new FakeVerifier('verisoul', { score: 10 });
     const limited = aPlan({ checks: minScore(60), rateLimits: [{ id: 1, limitMax: 10, windowSeconds: 60 }] });
     const { service, rateLimiter } = setup({ plans: [limited], verifiers: [verisoul] });
 
-    const res = await service.verify(aRequester(), anInput({ tokens: {} }));
+    const res = await service.verify(aRequester(), anInput({ tokens }));
 
     expect(res.decision).toBe('VALID');
     expect(res.providers[0]).toMatchObject({ status: 'SKIPPED', skipReason: 'NO_TOKEN' });
+    expect(verisoul.calls).toHaveLength(0);
+    expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
+  });
+
+  it('skips a provider whose keys this requester does not have, without spending quota', async () => {
+    const verisoul = new FakeVerifier('verisoul', { score: 10 });
+    const limited = aPlan({ checks: minScore(60), rateLimits: [{ id: 1, limitMax: 10, windowSeconds: 60 }] });
+    const { service, rateLimiter } = setup({ plans: [limited], verifiers: [verisoul], noKeysFor: 'verisoul' });
+
+    const res = await service.verify(aRequester(), anInput());
+
+    expect(res.decision).toBe('VALID');
+    expect(res.providers[0]).toMatchObject({ status: 'SKIPPED', skipReason: 'NO_CREDENTIALS' });
     expect(verisoul.calls).toHaveLength(0);
     expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
   });
@@ -194,7 +213,7 @@ describe('VerificationService (pipeline wiring)', () => {
       verifiers: [new FakeVerifier('research_defender'), new FakeVerifier('verisoul')],
     });
 
-    const res = await service.verify(aRequester(), anInput({ tokens: { verisoul: 'tok' } }));
+    const res = await service.verify(aRequester(), anInput({ tokens: { verisoul: { sessionId: 's' } } }));
 
     expect(res.providers.map((p) => p.provider)).toEqual(['research_defender', 'verisoul']);
   });

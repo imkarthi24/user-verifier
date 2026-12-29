@@ -10,7 +10,7 @@ export type ActiveMode = Exclude<Mode, 'OFF'>;
 export type Platform = 'WEB' | 'MOBILE_WEB' | 'APP';
 export type Decision = 'VALID' | 'INVALID';
 export type ProviderStatus = 'OK' | 'ERROR' | 'TIMEOUT' | 'SKIPPED';
-export type SkipReason = 'RATE_LIMITED' | 'NO_TOKEN' | 'CIRCUIT_OPEN';
+export type SkipReason = 'RATE_LIMITED' | 'NO_TOKEN' | 'NO_CREDENTIALS' | 'CIRCUIT_OPEN';
 export type CheckType = 'SCORE' | 'COUNTRY' | 'DUPLICATE' | 'VERDICT';
 
 // ---------------------------------------------------------------- callers
@@ -28,6 +28,9 @@ export interface VerificationInput {
   platform: Platform;
   projectId?: number;
   campaignId?: number;
+  panelistId?: number;
+  sampleId?: number;
+  uniqueId?: string; // the caller's unique id for this respondent
   respondentId?: string;
   requestType?: string;
   dfpScore?: number; // 0–100
@@ -36,7 +39,7 @@ export interface VerificationInput {
   ip?: string;
   userAgent?: string;
   retryCount: number;
-  tokens: Record<string, string>; // provider code → browser token
+  tokens: Record<string, Record<string, string>>; // provider code → what its browser loader returned
 }
 
 // ---------------------------------------------------------------- policy
@@ -79,15 +82,23 @@ export interface ResolvedPolicy {
 
 // ---------------------------------------------------------------- providers
 
-/** What an adapter receives. */
+/** One requester's keys at one vendor. SECRET: never log or store. */
+export type Credentials = Record<string, string>;
+
+/** What an adapter receives. Holds secrets and personal data: never log it. */
 export interface VerifyContext {
   publicId: string;
-  token?: string;
+  requesterCode: string;
+  credentials: Credentials;
+  clientData?: Record<string, string>; // what this provider's browser loader returned; never trust it
   ip?: string;
   userAgent?: string;
   expectedCountry?: string;
   projectId?: number;
-  respondentId?: string;
+  campaignId?: number;
+  panelistId?: number;
+  sampleId?: number;
+  uniqueId?: string;
 }
 
 /** What every adapter returns: the one common format. */

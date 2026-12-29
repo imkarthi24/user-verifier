@@ -12,7 +12,7 @@ vi.mock('@/server/container', () => ({ getContainer: () => fake }));
 import { POST } from '@/app/api/v1/verify/route';
 
 const requester = { id: 1, code: 'TPSWEB', flow: 'SURVEY', allowedOrigins: [] };
-const validBody = { market: 'in', dfpScore: 60, tokens: { verisoul: 'tok' } };
+const validBody = { market: 'in', dfpScore: 60, tokens: { verisoul: { sessionId: 's' } } };
 
 function post(body: unknown, headers: Record<string, string> = { authorization: 'Bearer test-key' }) {
   return POST(
