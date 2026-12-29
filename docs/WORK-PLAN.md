@@ -132,7 +132,8 @@ This is the most important test suite in the project: a wrong check either block
 ### 3a: Verisoul adapter · 3b: Research Defender adapter (built, not yet confirmed in the sandboxes)
 
 **Still to do, once `.env` has real sandbox credentials (`VENDOR_*`, one line per vendor and requester):**
-- Replace the documented samples in `__fixtures__/` with real responses, and fix the mapping if they differ.
+- **Verisoul:** a real session with decision `Real` maps correctly (`sandbox-real.json`). Still needed: a real `Fake` response, e.g. through a VPN. `npm run verisoul:test-page` scores a real browser session and saves the response as a sample.
+- **RD:** replace the documented sample in `__fixtures__/` with a real response, and fix the mapping if it differs.
 - Run both browser loaders on a real page (with 4b).
 - Confirm that RD's v3 search returns `country_code`.
 - **Before 2027-03-31:** move Verisoul to its v1 API ([decision 10](PENDING-DECISIONS.md#10-which-verisoul-api-decided)).

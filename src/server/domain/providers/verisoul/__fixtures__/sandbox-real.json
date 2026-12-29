@@ -1,0 +1,148 @@
+{
+  "project_id": "redacted",
+  "session_id": "redacted",
+  "account_id": "redacted",
+  "request_id": "redacted",
+  "decision": "Real",
+  "account_score": 0.2254,
+  "bot": 0.0271,
+  "multiple_accounts": 0,
+  "risk_signals": 0.2038,
+  "accounts_linked": 0,
+  "lists": [],
+  "session": {
+    "source": "web",
+    "source_version": null,
+    "start_time": "redacted",
+    "true_country_code": "IN",
+    "device_id": "redacted",
+    "rules": [],
+    "network": {
+      "ip_address": "redacted",
+      "service_provider": "redacted",
+      "connection_type": "mobile",
+      "asn": 1,
+      "subnet": "redacted"
+    },
+    "location": {
+      "continent": "AS",
+      "country_code": "IN",
+      "state": "redacted",
+      "city": "redacted",
+      "zip_code": "redacted",
+      "timezone": "redacted",
+      "latitude": 0,
+      "longitude": 0
+    },
+    "browser": {
+      "type": "redacted",
+      "version": "redacted",
+      "language": "redacted",
+      "user_agent": "redacted",
+      "timezone": "redacted"
+    },
+    "device": {
+      "category": "desktop",
+      "type": "redacted",
+      "os": "redacted",
+      "cpu_cores": 1,
+      "memory": 1,
+      "gpu": "redacted",
+      "screen_height": 1,
+      "screen_width": 1
+    },
+    "bot": {
+      "mouse_num_events": 1,
+      "click_num_events": 1,
+      "keyboard_num_events": 1,
+      "touch_num_events": 0,
+      "clipboard_num_events": 0
+    },
+    "agent": null,
+    "risk_signals": {
+      "device_risk": false,
+      "proxy": false,
+      "vpn": false,
+      "tor": false,
+      "spoofed_ip": false,
+      "datacenter": false,
+      "recent_fraud_ip": false,
+      "impossible_travel": false,
+      "device_network_mismatch": false,
+      "location_spoofing": false,
+      "ip_reputation": false
+    },
+    "risk_signal_scores": {
+      "device_risk": 0,
+      "proxy": 0.0981,
+      "vpn": 0,
+      "tor": 0,
+      "datacenter": 0,
+      "recent_fraud_ip": 0,
+      "impossible_travel": 0,
+      "device_network_mismatch": 0.0029,
+      "location_spoofing": 0.0365,
+      "ip_reputation": 1
+    },
+    "risk_signal_details": {
+      "network": [],
+      "device": []
+    },
+    "mobile": {}
+  },
+  "account": {
+    "account": {
+      "id": "redacted",
+      "email": "",
+      "phone": "",
+      "first_name": "",
+      "last_name": "",
+      "username": "",
+      "expected_countries": [],
+      "metadata": {
+        "ProjectId": "redacted"
+      },
+      "group": "redacted"
+    },
+    "num_sessions": 1,
+    "first_seen": "redacted",
+    "last_seen": "redacted",
+    "last_session": "redacted",
+    "country": "IN",
+    "countries": [
+      "IN"
+    ],
+    "rules": [],
+    "unique_devices": {
+      "1_day": 1,
+      "7_day": 1
+    },
+    "unique_networks": {
+      "1_day": 1,
+      "7_day": 1
+    },
+    "email": {
+      "email": "",
+      "disposable": null,
+      "personal": null,
+      "valid": null,
+      "domain_type": null,
+      "email_score": null,
+      "trust_signals": [],
+      "risk_signals": [],
+      "num_account_from_domain": null
+    },
+    "risk_signal_average": {
+      "device_risk": 0,
+      "proxy": 0.1275,
+      "vpn": 0,
+      "tor": 0,
+      "spoofed_ip": 0,
+      "datacenter": 0,
+      "recent_fraud_ip": 0,
+      "impossible_travel": 0,
+      "device_network_mismatch": 0.0029,
+      "location_spoofing": 0.0365
+    }
+  }
+}

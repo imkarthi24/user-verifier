@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adapterDeps, runLoader } from '../../../testing/adapter-setup';
 import { VerdictCheck } from '../../decision/checks/verdict-check';
 import type { VerifyContext } from '../../types';
-// From Verisoul's API reference (personal fields removed). Replace with real sandbox responses.
+// From Verisoul's API reference (personal fields removed).
 import documented from './__fixtures__/documented-real.json';
+// From the sandbox, saved by `npm run verisoul:test-page` (personal fields replaced).
+import sandboxReal from './__fixtures__/sandbox-real.json';
 import { VerisoulVerifier } from './verisoul-verifier';
 
 const config = { apiUrl: 'https://api.example.test/', sdkHost: 'sdk.example.test' };
@@ -54,6 +56,13 @@ describe('VerisoulVerifier', () => {
       status: 'OK', httpStatus: 200, attemptCount: 1,
       providerReference: documented.session_id, verdict: 'REAL', score: 17, country: 'US', isDuplicate: false, flags: [],
     });
+  });
+
+  it('maps a real sandbox response, which has the signals the verdict rule needs', async () => {
+    expect(await setup(sandboxReal).verifier.verify(ctx, opts)).toMatchObject({
+      status: 'OK', verdict: 'REAL', score: 22.54, country: 'IN', isDuplicate: false, flags: [],
+    });
+    expect(sandboxReal.session.risk_signals).toMatchObject({ vpn: false, location_spoofing: false });
   });
 
   it.each([
