@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-23):** Phase 1 is done. In Phase 2, all three tasks are done, so Phase 2 is done. Phase 3 is next; 3a and 3b need sandbox access, 3c does not. The verification flow redesign ([CLIENT-SDK.md](CLIENT-SDK.md)) mainly affects Phase 4; Phase 2 is unaffected.
+> **Where we are (2026-12-28):** Phases 1 and 2 are done. In Phase 3, the code for 3a and 3b is written and tested against the documented responses; both still have to be **confirmed with real sandbox credentials**. 3c is next and needs no vendor access.
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
 What's in place:
 - Shared types (`domain/types.ts`), interfaces (`Verifier`, `Check`, `RateLimiter`, `Logger`), errors and their HTTP codes.
 - `VerificationService` runs the pipeline; `Orchestrator`, `DecisionEngine` (combining rules), `VerifierRegistry`, `FakeVerifier` are implemented.
-- Routes (earlier flow): `POST /v1/verify`, `GET /v1/verifications/:id`, `GET /v1/client/config`, `GET /health`. Phase 4 changes them.
+- Routes (earlier flow): `POST /v1/verify`, `GET /v1/verifications/:id`, `GET /health`. Phase 4 changes them.
 - `container.ts` wiring, startup checks, env validation, mysql2 pool, pino logger, lint rules.
 - Database: the migration and seed run against MySQL 8.4 in Docker (`docker compose up -d`, `npm run db:up`, `npm run db:seed`); the app starts against it and `/health` returns 200.
 
@@ -129,13 +129,20 @@ This is the most important test suite in the project: a wrong check either block
 **Goal:** a real request reaches the Verisoul and RD sandboxes, and the result is saved.
 **Needs first:** 2b (for 3a and 3b), 2c (for 3c), and sandbox credentials ([Outside the code](#outside-the-code-start-now)). The three tasks can be built at the same time.
 
-### 3a: Verisoul adapter · 3b: Research Defender adapter
+### 3a: Verisoul adapter · 3b: Research Defender adapter (built, not yet confirmed in the sandboxes)
+
+**Still to do, once `.env` has real sandbox credentials (`VENDOR_*`, one line per vendor and requester):**
+- **Verisoul:** a real session with decision `Real` maps correctly (`sandbox-real.json`). Still needed: a real `Fake` response, e.g. through a VPN. `npm run verisoul:test-page` scores a real browser session and saves the response as a sample.
+- **RD:** replace the documented sample in `__fixtures__/` with a real response, and fix the mapping if it differs.
+- Run both browser loaders on a real page (with 4b).
+- Confirm that RD's v3 search returns `country_code`.
+- **Before 2027-03-31:** move Verisoul to its v1 API ([decision 10](PENDING-DECISIONS.md#10-which-verisoul-api-decided)).
 
 **Build, for each vendor:**
 - `callApi` and `mapResponse`. The browser's token data arrives as `ctx.clientData`.
 - `browser-loader.ts`: the vendor's browser code (load the SDK, get a token). See [CLIENT-SDK.md §6.3](CLIENT-SDK.md#63-provider-loaders).
 - `types.ts` with the vendor's request and response types; real sandbox responses saved in `__fixtures__/`.
-- The vendor's env vars in `config/env.ts` and `.env.example` (names in [DB-SCHEMA.md §3.B](DB-SCHEMA.md)).
+- The vendor's shared settings in `config/env.ts`; each requester's keys through `VendorCredentials`, from Azure Key Vault or `.env` ([DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration)).
 
 **Vendor calls** (details in [RD-VERISOUL-REFERENCE.md](RD-VERISOUL-REFERENCE.md)):
 - **Verisoul:** `POST /session/authenticate` with `account.id = "{panelistId}-{projectId}"`.
@@ -177,8 +184,7 @@ This is the most important test suite in the project: a wrong check either block
 - `POST /v1/verify` (and `OPTIONS`): claim the id once, check the page's origin, read the visitor's IP from `X-Azure-ClientIP`, run the pipeline, save → `VerificationService.complete()`.
 - `GET /v1/verifications/:id`: add `status` and `completedAt`; report `EXPIRED`.
 - `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService`.
-- Remove `/v1/client/config` and `ClientConfigService`.
-- Request schemas: `VerificationInput` (adds `panelistId`, `sampleId`, `uniqueId`) and `VerifyRequest`.
+- Request schemas: split today's body into `VerificationInput` and `VerifyRequest`. Make `projectId`, `panelistId` and `uniqueId` required: without them the vendors can't be called.
 
 **Files:** `src/app/api/v1/verifications/route.ts`, `src/app/api/v1/verify/route.ts`, `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/verification-service.ts`, `application/sdk-script-service.ts`, `application/schemas.ts`, `domain/types.ts`
 
@@ -202,8 +208,8 @@ This is the most important test suite in the project: a wrong check either block
 ### 4c: Config and seed
 
 **Build:**
-- Env var renames ([DB-SCHEMA.md §3.B](DB-SCHEMA.md)), plus `PUBLIC_BASE_URL` and `VERIFICATION_TTL_SECONDS`.
-- Seed changes for the first release ([DB-SCHEMA.md §8](DB-SCHEMA.md)): Verisoul's verdict rule, no RD country check, no registration requesters.
+- Env variables `PUBLIC_BASE_URL` and `VERIFICATION_TTL_SECONDS`.
+- Seed changes for the first release ([DB-SCHEMA.md §8](DB-SCHEMA.md)): no RD country check, no registration requesters.
 
 **Files:** `config/env.ts`, `.env.example`, `db/seed.sql`
 
@@ -219,11 +225,12 @@ This is the most important test suite in the project: a wrong check either block
 ### 5a: Azure setup
 
 **Build** ([CLIENT-SDK.md §7](CLIENT-SDK.md#7-hosting-azure-front-door--azure-app-service)):
-- **App Service:** deploy the standalone build; at least 2 instances; Always On; health check on `/health`; ARR affinity off; provider secrets in app settings or Key Vault; **accept traffic only from our Front Door** (service tag + `X-Azure-FDID` check).
+- **App Service:** deploy the standalone build; at least 2 instances; Always On; health check on `/health`; ARR affinity off; **accept traffic only from our Front Door** (service tag + `X-Azure-FDID` check).
 - **Front Door:** `/v1/sdk.js` cached on `requester` + `market` only; everything else not cached; WAF rate limits on `/v1/verify` and `/v1/sdk.js`; optional IP allow-list for the server-to-server endpoints.
+- **Key Vault** for staging and production: a managed identity on the App Service with the role *Key Vault Secrets User*, `KEY_VAULT_URL` in the app settings, and one secret per vendor and requester ([DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration)).
 - **MySQL** for staging and production (e.g. Azure Database for MySQL).
 
-**Done when:** `/health` is green on staging, and requests that don't come through our Front Door are refused.
+**Done when:** `/health` is green on staging, vendor keys are read from Key Vault there, and requests that don't come through our Front Door are refused.
 
 ### 5b: End-to-end tests
 
@@ -306,6 +313,7 @@ A provider added later always starts in **SHADOW** and moves to ENFORCE only aft
 - **Adding a requester** also creates its first API key and its default (`ZZ`) policies. A provider with no policy row is OFF, so without them nothing would be verified.
 - **API keys:** list (prefix, created, expires, last used), create, revoke, and **cycle**. Cycling creates a new key and sets the old one to expire after a chosen overlap (e.g. 7 days), so the caller can switch without downtime. For a leaked key, the overlap can be zero.
 - Keys are generated the same way as in `scripts/create-api-key.mjs`.
+- **Vendor keys:** set or replace a requester's Verisoul and RD keys. They are saved to Key Vault, not our database, and secret values are never shown again. The app's identity then needs write access to the vault (*Key Vault Secrets Officer*). Until then, use `az keyvault secret set`.
 
 **Done when:**
 - The full key is shown **once**, right after it is created. Only its hash and prefix are stored, and it appears in no log and no later response.
@@ -350,8 +358,8 @@ These depend on other people and block later phases, so start them first. The op
 | Item | Who | Needed by |
 |---|---|---|
 | Sandbox credentials for Verisoul and RD; save real responses as fixtures | Vendors | 3a, 3b |
-| RD: does the v3 search return `country_code`? How long is a token valid? | RD | 3b |
-| Verisoul: billing basis and session lifetime | Verisoul | 3a |
+| RD: does the v3 search return `country_code`? | RD | Finishing 3b |
+| Verisoul: billing basis | Verisoul | Phase 6 |
 | App Service plan, Front Door tier (Premium for WAF bot rules), MySQL | Azure / ops | 5a |
 | Callers' page origins and server outbound IPs | TPS / MDFL teams | 5a |
 | Agree the integration: one server call before the page, fail-open on anything but `COMPLETED` (decisions 2 and 6) | TPS / MDFL teams | Phase 6 |

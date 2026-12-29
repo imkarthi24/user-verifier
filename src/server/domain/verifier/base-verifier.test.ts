@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { FetchHttpClient, HttpError, NetworkError } from '../../clients/http-client';
 import { type Logger, silentLogger } from '../../logging/logger';
 import { systemClock } from '../../shared/clock';
 import type { VerifyContext } from '../types';
 import { type ApiCallResult, BaseVerifier, type MappedFields } from './base-verifier';
 import { CircuitBreaker, DEFAULT_BREAKER_OPTIONS } from './circuit-breaker';
-import type { ClientAsset } from './verifier';
+import type { BrowserLoader } from './verifier';
 
 type CallApi = (ctx: VerifyContext, signal: AbortSignal) => Promise<ApiCallResult>;
 
-const ctx: VerifyContext = { publicId: 'v1', token: 'tok-secret' };
+const ctx: VerifyContext = { publicId: 'v1', requesterCode: 'TPSWEB', credentials: {}, clientData: { token: 'tok-secret' } };
 const opts = { timeoutMs: 1000, maxRetries: 1 };
 const response: ApiCallResult = { httpStatus: 200, body: { score: 42 }, sent: { session: 's1' } };
 
@@ -24,13 +25,14 @@ const throws =
 /** Plays one step per attempt; the last step repeats. */
 class ScriptedVerifier extends BaseVerifier {
   readonly code = 'scripted';
+  readonly credentialsSchema = z.record(z.string(), z.string());
   readonly signals: AbortSignal[] = [];
   steps: CallApi[] = [succeeds];
   map: (body: unknown) => MappedFields = (body) => ({ score: (body as { score: number }).score, flags: ['vpn'] });
   retryable?: (err: unknown) => boolean;
 
-  clientAssets(): ClientAsset[] {
-    return [];
+  browserLoader(): BrowserLoader {
+    return { source: '', config: {} };
   }
 
   protected callApi(c: VerifyContext, signal: AbortSignal): Promise<ApiCallResult> {
@@ -52,7 +54,7 @@ function setup(...steps: CallApi[]) {
   const canCall = vi.spyOn(breaker, 'canCall');
   const record = vi.spyOn(breaker, 'record');
   const log = { ...silentLogger, info: vi.fn(), warn: vi.fn(), error: vi.fn() } satisfies Logger;
-  const verifier = new ScriptedVerifier({ http: new FetchHttpClient(), breaker, clock: systemClock, log });
+  const verifier = new ScriptedVerifier({ http: new FetchHttpClient(), breakers: { for: () => breaker }, clock: systemClock, log });
   if (steps.length > 0) verifier.steps = steps;
   return { verifier, canCall, record, log };
 }

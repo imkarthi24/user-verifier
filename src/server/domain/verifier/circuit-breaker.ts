@@ -17,8 +17,8 @@ export const DEFAULT_BREAKER_OPTIONS: CircuitBreakerOptions = {
 type State = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
 
 /**
- * One instance PER PROVIDER, created once at startup (container.ts), shared by all requests.
- * 
+ * One instance per provider AND requester (see CircuitBreakers), shared by all requests.
+ *
  *   CLOSED ──(≥ minCalls in window and ≥ failureRatio failed)──► OPEN
  *   OPEN ──(openMs passed)──► HALF_OPEN: exactly one trial call allowed
  *   HALF_OPEN ──trial succeeds──► CLOSED (window cleared) | ──trial fails──► OPEN again
@@ -86,5 +86,24 @@ export class CircuitBreaker {
     while (this.calls.length > 0 && this.calls[0]!.at < cutoff) {
       if (!this.calls.shift()!.success) this.failures--;
     }
+  }
+}
+
+/**
+ * One provider's breakers, one per requester. Each requester has its own vendor account, so one that
+ * is over its vendor's limit (429) must not switch the provider off for the others.
+ */
+export class CircuitBreakers {
+  private readonly breakers = new Map<string, CircuitBreaker>();
+
+  constructor(private readonly create: () => CircuitBreaker) {}
+
+  for(requesterCode: string): CircuitBreaker {
+    let breaker = this.breakers.get(requesterCode);
+    if (!breaker) {
+      breaker = this.create();
+      this.breakers.set(requesterCode, breaker);
+    }
+    return breaker;
   }
 }

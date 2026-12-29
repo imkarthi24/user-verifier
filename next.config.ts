@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   output: 'standalone',
 
   // Keep these as plain Node requires instead of bundling them.
-  serverExternalPackages: ['pino', 'mysql2'],
+  serverExternalPackages: ['pino', 'mysql2', '@azure/identity', '@azure/keyvault-secrets'],
 
   // Public URLs from the design (/v1/...) map onto Next's /api folder.
   async rewrites() {

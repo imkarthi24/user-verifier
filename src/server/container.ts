@@ -1,19 +1,20 @@
 import { ApiKeyAuthenticator } from './application/api-key-authenticator';
-import { ClientConfigService } from './application/client-config-service';
 import { VerificationService } from './application/verification-service';
 import { defaultChecks } from './domain/decision/checks/default-checks';
 import { DecisionEngine } from './domain/decision/decision-engine';
 import { Orchestrator } from './domain/orchestrator/orchestrator';
 import { PolicyService } from './domain/policy/policy-service';
 import { type BaseVerifierDeps } from './domain/verifier/base-verifier';
-import { CircuitBreaker, DEFAULT_BREAKER_OPTIONS } from './domain/verifier/circuit-breaker';
+import { CircuitBreaker, CircuitBreakers, DEFAULT_BREAKER_OPTIONS } from './domain/verifier/circuit-breaker';
+import { VendorCredentials } from './domain/verifier/vendor-credentials';
 import { ResearchDefenderVerifier } from './domain/providers/research-defender/research-defender-verifier';
 import { VerifierRegistry } from './domain/verifier/verifier-registry';
 import { VerisoulVerifier } from './domain/providers/verisoul/verisoul-verifier';
 import { ConfigRepository } from './repositories/config-repository';
 import { getPool } from './db/pool';
-import { getProviderConfig } from './config/env';
+import { envSecretStore, getEnv, getProviderConfig } from './config/env';
 import { FetchHttpClient } from './clients/http-client';
+import { KeyVaultSecretStore } from './clients/key-vault-secret-store';
 import { getRootLogger } from './logging/pino-logger';
 import { MySqlRateLimiter } from './repositories/mysql-rate-limiter';
 import { VerificationRepository } from './repositories/verification-repository';
@@ -32,7 +33,6 @@ export interface Container {
   registry: VerifierRegistry;
   authenticator: ApiKeyAuthenticator;
   verificationService: VerificationService;
-  clientConfigService: ClientConfigService;
 }
 
 export function buildContainer(): Container {
@@ -41,11 +41,11 @@ export function buildContainer(): Container {
   const pool = getPool();
   const http = new FetchHttpClient();
 
-  // --- providers: one adapter + one circuit breaker each. A provider without env config is not registered;
+  // --- providers: one adapter each, with one circuit breaker per requester. A provider without env config is not registered;
   //     startup.ts then fails if the DB says that provider is active.
   const providerDeps = (code: string): BaseVerifierDeps => ({
     http,
-    breaker: new CircuitBreaker(DEFAULT_BREAKER_OPTIONS, clock),
+    breakers: new CircuitBreakers(() => new CircuitBreaker(DEFAULT_BREAKER_OPTIONS, clock)),
     clock,
     log: log.child({ provider: code }),
   });
@@ -60,6 +60,14 @@ export function buildContainer(): Container {
   }
   // New provider: add its register(...) line here. Nothing else in this file changes.
 
+  // --- each requester's vendor keys
+  const { KEY_VAULT_URL, NODE_ENV } = getEnv();
+  if (!KEY_VAULT_URL && NODE_ENV === 'production') {
+    log.warn({}, 'KEY_VAULT_URL is not set: reading vendor keys from VENDOR_* variables');
+  }
+  const secrets = KEY_VAULT_URL ? KeyVaultSecretStore.connect(KEY_VAULT_URL) : envSecretStore;
+  const credentials = new VendorCredentials({ secrets, registry, clock, log });
+
   // --- config + policy
   const configRepo = new ConfigRepository(pool);
   const checks = defaultChecks;
@@ -69,6 +77,7 @@ export function buildContainer(): Container {
   // --- services
   const verificationService = new VerificationService({
     policy,
+    credentials,
     rateLimiter,
     orchestrator: new Orchestrator(registry, log),
     engine: new DecisionEngine(checks),
@@ -78,9 +87,8 @@ export function buildContainer(): Container {
     log,
   });
   const authenticator = new ApiKeyAuthenticator({ repo: configRepo, cache: new TtlCache(60_000, clock), clock, log });
-  const clientConfigService = new ClientConfigService({ repo: configRepo, policy, rateLimiter, registry });
 
-  return { log, configRepo, registry, authenticator, verificationService, clientConfigService };
+  return { log, configRepo, registry, authenticator, verificationService };
 }
 
 let container: Container | undefined;

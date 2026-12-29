@@ -202,7 +202,7 @@ CREATE TABLE provider_results (
   provider_id         INT UNSIGNED      NOT NULL,
   mode                ENUM('ENFORCE','SHADOW') NOT NULL COMMENT 'Mode at the time of the call',
   status              ENUM('OK','ERROR','TIMEOUT','SKIPPED') NOT NULL,
-  skip_reason         ENUM('RATE_LIMITED','NO_TOKEN','CIRCUIT_OPEN') NULL,
+  skip_reason         ENUM('RATE_LIMITED','NO_TOKEN','NO_CREDENTIALS','CIRCUIT_OPEN') NULL,
   provider_reference  VARCHAR(128)      NULL COMMENT 'Vendor session/request id, for their dashboard',
   score               DECIMAL(5,2)      NULL COMMENT 'Normalized 0-100',
   threshold_used      DECIMAL(5,2)      NULL,

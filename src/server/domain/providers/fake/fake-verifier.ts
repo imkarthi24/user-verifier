@@ -1,5 +1,6 @@
+import { z } from 'zod';
 import type { NormalizedResult, VerifyContext } from '../../types';
-import type { ClientAsset, Verifier, VerifyOptions } from '../../verifier/verifier';
+import type { BrowserLoader, Verifier, VerifyOptions } from '../../verifier/verifier';
 
 type Behaviour = Partial<NormalizedResult> | ((ctx: VerifyContext) => NormalizedResult | Promise<NormalizedResult>);
 
@@ -12,6 +13,8 @@ type Behaviour = Partial<NormalizedResult> | ((ctx: VerifyContext) => Normalized
  */
 export class FakeVerifier implements Verifier {
   readonly calls: { ctx: VerifyContext; opts: VerifyOptions }[] = [];
+
+  readonly credentialsSchema = z.record(z.string(), z.string());
 
   constructor(
     readonly code: string,
@@ -26,7 +29,7 @@ export class FakeVerifier implements Verifier {
     return { status: 'OK', flags: [], attemptCount: 1, latencyMs: this.delayMs, ...this.behaviour };
   }
 
-  clientAssets(): ClientAsset[] {
-    return [{ src: `https://example.invalid/${this.code}.js`, loadOrder: 1, required: true, init: {} }];
+  browserLoader(): BrowserLoader {
+    return { source: "async function () { return { token: 'fake-token' }; }", config: {} };
   }
 }

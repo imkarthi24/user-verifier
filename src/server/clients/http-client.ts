@@ -36,6 +36,12 @@ export class HttpError extends Error {
   }
 }
 
+/** Returns a 2xx response; throws HttpError for anything else. */
+export function assertOk(res: HttpResponse): HttpResponse {
+  if (res.status < 200 || res.status > 299) throw new HttpError(res.status, res.body);
+  return res;
+}
+
 /** No complete response: DNS failure, connection refused or reset, TLS error, ... `code` is e.g. ECONNREFUSED. */
 export class NetworkError extends Error {
   constructor(readonly code?: string) {

@@ -40,7 +40,7 @@ export function anInput(overrides: Partial<VerificationInput> = {}): Verificatio
     platform: 'WEB',
     geoLock: false,
     retryCount: 0,
-    tokens: { verisoul: 'tok-v', research_defender: 'tok-rd' },
+    tokens: { verisoul: { sessionId: 'ses-v' }, research_defender: { token: 'tok-rd', pass: 'pass-rd' } },
     ...overrides,
   };
 }

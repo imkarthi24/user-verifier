@@ -11,10 +11,10 @@ Language: TypeScript (strict). Runtime: Next.js App Router, Node runtime, long-r
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ HTTP       src/app/api/**             VerificationRoute, ClientConfigRoute │  thin: parse → call → map to HTTP
+│ HTTP       src/app/api/**             VerificationRoute                    │  thin: parse → call → map to HTTP
 ├──────────────────────────────────────────────────────────────────────────┤
 │ Application src/server/application/   VerificationService,                 │  runs the steps in order
-│                                       ClientConfigService, ApiKeyAuthenticator
+│                                       ApiKeyAuthenticator
 ├──────────────────────────────────────────────────────────────────────────┤
 │ Domain     src/server/domain/         PolicyService, RateLimiter,          │  business rules
 │                                       Orchestrator, VerifierRegistry,      │
@@ -46,18 +46,16 @@ classDiagram
     direction TB
 
     class VerificationRoute { <<route>> POST /v1/verify; GET /v1/verifications/:id }
-    class ClientConfigRoute { <<route>> GET /v1/client/config }
 
     class ApiKeyAuthenticator { +authenticate(authHeader) Requester }
     class VerificationService { +verify(requester, input) VerificationResponse; +getById(publicId) VerificationRecord }
-    class ClientConfigService { +getConfig(requesterCode, market, origin) ClientConfig }
 
     class PolicyService { +resolve(requester, market) ResolvedPolicy }
     class RateLimiter { <<interface>> +tryConsume(limits) bool; +isOver(limits) bool }
     class MySqlRateLimiter
     class Orchestrator { +run(plans, ctx) ProviderExecution[] }
     class VerifierRegistry { +register(v); +get(code) Verifier; +assertCovers(codes) }
-    class Verifier { <<interface>> +code; +verify(ctx, opts) NormalizedResult; +clientAssets() ClientAsset[] }
+    class Verifier { <<interface>> +code; +credentialsSchema; +verify(ctx, opts) NormalizedResult; +browserLoader(credentials) BrowserLoader }
     class BaseVerifier { <<abstract>> +verify(); #callApi()*; #mapResponse()*; #isRetryable() }
     class CircuitBreaker { +canCall() bool; +record(success) }
     class VerisoulVerifier
@@ -74,15 +72,11 @@ classDiagram
 
     VerificationRoute --> ApiKeyAuthenticator
     VerificationRoute --> VerificationService
-    ClientConfigRoute --> ClientConfigService
     VerificationService --> PolicyService
     VerificationService --> RateLimiter
     VerificationService --> Orchestrator
     VerificationService --> DecisionEngine
     VerificationService --> VerificationRepository
-    ClientConfigService --> PolicyService
-    ClientConfigService --> RateLimiter
-    ClientConfigService --> VerifierRegistry
     PolicyService --> ConfigRepository
     ApiKeyAuthenticator --> ConfigRepository
     RateLimiter <|.. MySqlRateLimiter
@@ -104,13 +98,11 @@ classDiagram
 ### Changes from the Detailed Design's class diagram
 | Detailed Design | Here | Why |
 |---|---|---|
-| PolicyService uses RateLimiter | **PolicyService is pure config lookup.** VerificationService and ClientConfigService call RateLimiter. | Policy can be cached and tested without side effects. Consuming quota is a step in the request flow, not part of a config lookup. |
-| ClientConfigRoute → PolicyService | ClientConfigRoute → **ClientConfigService** | Keeps the route thin. The logic (policy + rate limit + adapter assets + origin check) is testable without HTTP. |
+| PolicyService uses RateLimiter | **PolicyService is pure config lookup.** VerificationService (and SdkScriptService, task 4a) call RateLimiter. | Policy can be cached and tested without side effects. Consuming quota is a step in the request flow, not part of a config lookup. |
 | (not shown) | **ApiKeyAuthenticator** | Auth was implicit in VerificationRoute. As a class it can be tested and cached. |
 | (not shown) | **ConfigRepository** | Every config read goes through one place. VerificationRepository stays write-focused. |
 | BaseVerifier has the breaker inside it | **CircuitBreaker** is a separate small class used by BaseVerifier | It can be unit-tested with a fake clock, and BaseVerifier stays readable. |
-| `Verifier.clientConfig()` | `Verifier.clientAssets()`, which reads the provider env config | The `js_assets` and `provider_credentials` tables were removed (DB-SCHEMA §3.B). |
-| `GET /v1/client/config?market=&flow=` | `?requester=&market=` | Policies are per requester × market, so the browser must say which requester it belongs to. The `Origin` header is checked against `requesters.allowed_origins`. |
+| `Verifier.clientConfig()` | `Verifier.browserLoader()`, which gets the requester's vendor keys and returns only the public ones | The `js_assets` and `provider_credentials` tables were removed (DB-SCHEMA §3.B). |
 
 ---
 
@@ -124,7 +116,7 @@ export type Mode = 'ENFORCE' | 'SHADOW' | 'OFF';
 export type Platform = 'WEB' | 'MOBILE_WEB' | 'APP';
 export type Decision = 'VALID' | 'INVALID';
 export type ProviderStatus = 'OK' | 'ERROR' | 'TIMEOUT' | 'SKIPPED';
-export type SkipReason = 'RATE_LIMITED' | 'NO_TOKEN' | 'CIRCUIT_OPEN';
+export type SkipReason = 'RATE_LIMITED' | 'NO_TOKEN' | 'NO_CREDENTIALS' | 'CIRCUIT_OPEN';
 export type CheckType = 'SCORE' | 'COUNTRY' | 'DUPLICATE' | 'VERDICT';
 
 export interface Requester { id: number; code: string; flow: Flow; allowedOrigins: string[] }
@@ -133,11 +125,12 @@ export interface Requester { id: number; code: string; flow: Flow; allowedOrigin
 export interface VerificationInput {
   market: string;                       // ISO-2
   platform: Platform;
-  projectId?: number; campaignId?: number; respondentId?: string; requestType?: string;
+  projectId?: number; campaignId?: number; panelistId?: number; sampleId?: number;
+  uniqueId?: string; respondentId?: string; requestType?: string;
   dfpScore?: number;                    // 0–100
   expectedCountry?: string; geoLock: boolean;
   ip?: string; userAgent?: string; retryCount: number;
-  tokens: Record<string, string>;       // provider code → token, e.g. { verisoul: "<sessionId>" }
+  tokens: Record<string, Record<string, string>>;   // provider code → what its browser loader returned, e.g. { verisoul: { sessionId } }
 }
 
 /** One provider's effective config for this request: output of PolicyService */
@@ -159,8 +152,9 @@ export interface ResolvedPolicy {
 
 /** What an adapter receives */
 export interface VerifyContext {
-  publicId: string; token?: string; ip?: string; userAgent?: string;
-  expectedCountry?: string; projectId?: number; respondentId?: string;
+  publicId: string; clientData?: Record<string, string>; ip?: string; userAgent?: string;
+  expectedCountry?: string; projectId?: number; campaignId?: number;
+  panelistId?: number; sampleId?: number; uniqueId?: string;
 }
 
 /** What every adapter returns: the one common format */
@@ -201,10 +195,6 @@ Each entry lists the class's purpose, its public API, what it depends on, the ru
 - Every route is wrapped in `withErrorHandling()`, which maps `ApiError` subclasses to HTTP codes. Anything unexpected becomes a `500` with a request id. **Error bodies never include stack traces.**
 - Each route is at most about 20 lines. Business logic in a route is a code-review reject.
 
-#### `ClientConfigRoute`: `client/config/route.ts`
-- `GET ?requester=TPSWEB&market=IN` → `clientConfigService.getConfig(requester, market, origin)` → `200 { providers: [{ code, assets }] }`.
-- Sets CORS headers for the allowed origin only. Cache header: `Cache-Control: private, max-age=30`.
-
 ### 4.2 Application layer: `src/server/application/`
 
 #### `ApiKeyAuthenticator`
@@ -236,15 +226,6 @@ getById(publicId: string, requester: Requester): Promise<VerificationRecord | nu
 
 - **It never throws because of a provider.** Only auth/validation errors (from the route), a deactivated market or a failed config lookup can fail a request.
 - **Test** with fakes for every dependency: the call order; skipped providers are not called; a save failure still returns a decision; the response shape.
-
-#### `ClientConfigService`
-```ts
-constructor(configRepo: ConfigRepository, policy: PolicyService, rateLimiter: RateLimiter, registry: VerifierRegistry)
-getConfig(requesterCode: string, market: string, origin: string | null): Promise<ClientConfig>
-```
-- Loads the requester by code (cached) and checks `origin` against `allowedOrigins`. A mismatch throws ForbiddenError.
-- Calls `policy.resolve()`. For each plan, `rateLimiter.isOver()` is **read-only and never consumes quota**. It returns `registry.get(code).clientAssets()` for every provider that isn't over its limit.
-- **Test:** an OFF provider is excluded; an over-limit provider is excluded; a wrong origin gives 403.
 
 ### 4.3 Domain layer: `src/server/domain/`
 
@@ -294,15 +275,16 @@ assertCovers(activeProviderCodes: string[]): void   // called at startup
 interface Verifier {
   readonly code: string;               // = providers.code
   verify(ctx: VerifyContext, opts: { timeoutMs: number; maxRetries: number }): Promise<NormalizedResult>;  // never throws
-  clientAssets(): ClientAsset[];       // browser SDK scripts to load
+  readonly credentialsSchema: z.ZodType<Credentials>;   // the keys each requester needs at this vendor
+  browserLoader(credentials: Credentials): BrowserLoader;   // how the browser gets this provider's token data
 }
-interface ClientAsset { src: string; loadOrder: number; required: boolean; init: Record<string, unknown> }
+interface BrowserLoader { source: string; config: Record<string, string> }   // plain-JS async function (config) → clientData; PUBLIC config only
 ```
 
 #### `BaseVerifier` (abstract): `verifier/base-verifier.ts`. Template method.
 ```ts
 abstract class BaseVerifier implements Verifier {
-  constructor(protected http: HttpClient, protected breaker: CircuitBreaker, protected clock: Clock, protected log: Logger)
+  constructor(deps: { http: HttpClient; breakers: CircuitBreakers; clock: Clock; log: Logger })
 
   // final: do not override
   async verify(ctx, { timeoutMs, maxRetries }): Promise<NormalizedResult>
@@ -316,7 +298,7 @@ abstract class BaseVerifier implements Verifier {
 }
 ```
 `verify()` does the following, so that adapters never have to:
-1. `breaker.canCall()` is false → return `SKIPPED / CIRCUIT_OPEN` immediately.
+1. Take this requester's breaker: `breakers.for(ctx.requesterCode)`. `breaker.canCall()` is false → return `SKIPPED / CIRCUIT_OPEN` immediately.
 2. Attempt loop (`1 + maxRetries`): an `AbortController` with `timeoutMs` calls `callApi`. On a retryable error, wait 300 ms and try again.
 3. Success → `mapResponse(body)` → `status: OK`. **If `mapResponse` throws** (unexpected vendor shape) → `ERROR`, with the body kept in `raw` for debugging.
 4. Failure → `TIMEOUT` (our timeout fired) or `ERROR`; the last attempt decides. Records `httpStatus`, `attemptCount`, `latencyMs`, `errorMessage`.
@@ -331,22 +313,29 @@ record(success: boolean): void
 ```
 - **Closed:** count calls in a rolling 30 s window. If there are at least 20 calls and at least 50% failed → **open**.
 - **Open** for 30 s → **half-open**: one trial call is allowed. Success → closed; failure → open again.
-- One instance per provider, in memory, per process. Different instances may disagree; that's acceptable.
+- One instance per provider **and requester** (`CircuitBreakers.for(requesterCode)`), in memory, per process. Each requester has its own vendor account, so one that is over its vendor's limit (429) must not switch the provider off for the others. Different instances may disagree; that's acceptable.
 - `minCalls` stops 1 failure out of 1 call from opening the breaker.
 - Every `canCall()` that returns true must be followed by one `record()`; `BaseVerifier` guarantees it. Results that arrive while the breaker is open are ignored.
 - **Test** with a fake clock: every state transition.
 
+#### `VendorCredentials`: `verifier/vendor-credentials.ts`
+```ts
+get(providerCode: string, requesterCode: string): Promise<Credentials | null>   // null = no usable keys; never throws
+```
+Reads one requester's keys at one vendor from a `SecretStore`: `KeyVaultSecretStore`, or `.env` when `KEY_VAULT_URL` is not set. It checks them with the adapter's `credentialsSchema` and caches them. Names, caching and failure rules: [DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration). It never logs a value.
+
 #### Adapters: `providers/verisoul/verisoul-verifier.ts`, `providers/research-defender/research-defender-verifier.ts`
-Each adapter only implements `callApi`, `mapResponse` and `clientAssets`, and reads its settings from `providerConfig.<code>` (env). Each folder has `types.ts` (the vendor's request and response types), `__fixtures__/` (real sandbox responses) and a test.
+Each adapter only implements `callApi`, `mapResponse` and `browserLoader`, declares its `credentialsSchema`, reads shared settings from `providerConfig.<code>` (env) and the requester's keys from `ctx.credentials`. Each folder has `types.ts` (the vendor's request and response types), `__fixtures__/` (real sandbox responses) and a test.
 
 | Field | Verisoul | Research Defender |
 |---|---|---|
-| score (0–100) | `account_score × 100` *(confirm)* | `threat_potential_score` |
+| score (0–100) | `account_score × 100` (risk: higher is worse) | `threat_potential_score` |
 | country | `true_country_code` | `country_code` |
-| isDuplicate | multi-account flag | `duplicate_score > 0` |
-| verdict | `decision` (REAL/FAKE) | none |
+| isDuplicate | `multiple_accounts ≥ 0.5` (recorded only) | `duplicate_score > 0` |
+| verdict | `decision` (Real / Fake; empty → undefined; anything else, e.g. `Suspicious` → OTHER) | none |
 | flags | risk signals (`vpn`, `location_spoofing`, …) | failure reasons |
-| providerReference | session id | request id |
+| providerReference | session id | `respondent_ud` |
+| retries | default | none: a token works once |
 
 Rules:
 - Map `'WW'` and `''` to `undefined` for country.
@@ -470,6 +459,7 @@ JSON columns come back already parsed (mysql2 does this by default).
 | `logging/logger.ts` | The `Logger` interface classes depend on, plus `silentLogger` for tests |
 | `logging/pino-logger.ts` | pino JSON logger behind that interface. **IPs and tokens are redacted.** |
 | `clients/http-client.ts` | Thin wrapper around `fetch` (signal, JSON), so adapters can be tested with `msw` |
+| `clients/secret-store.ts`, `clients/key-vault-secret-store.ts` | The `SecretStore` interface, and Azure Key Vault behind it |
 | `shared/clock.ts`, `shared/id-generator.ts` | `now()` and `ulid()` behind interfaces, so tests are deterministic |
 | `shared/ttl-cache.ts` | Small in-memory TTL map used by PolicyService and ApiKeyAuthenticator |
 | `shared/errors.ts` | `ApiError` subclasses: `UnauthorizedError` 401, `ForbiddenError` 403, `ValidationError` 400, `UnknownMarketError` 400, `NotFoundError` 404 |
@@ -480,9 +470,9 @@ export function buildContainer(): Container {
   const clock = systemClock, log = logger, db = pool;
   const configRepo = new ConfigRepository(db);
   const registry = new VerifierRegistry();
-  registry.register(new VerisoulVerifier(http, new CircuitBreaker(BREAKER_DEFAULTS, clock), clock, log));
-  registry.register(new ResearchDefenderVerifier(http, new CircuitBreaker(BREAKER_DEFAULTS, clock), clock, log));
-  // ... PolicyService, MySqlRateLimiter, Orchestrator, DecisionEngine(defaultChecks), services
+  registry.register(new VerisoulVerifier(providerConfig.verisoul, providerDeps('verisoul')));
+  registry.register(new ResearchDefenderVerifier(providerConfig.research_defender, providerDeps('research_defender')));
+  // ... VendorCredentials (Key Vault or .env), PolicyService, MySqlRateLimiter, Orchestrator, DecisionEngine(defaultChecks), services
 }
 export function getContainer(): Container { return (container ??= buildContainer()); }  // module-level, NOT globalThis
 ```
@@ -516,6 +506,7 @@ sequenceDiagram
     P-->>S: ResolvedPolicy (plans, snapshot)
     loop each plan
         S->>S: token present? else SKIPPED/NO_TOKEN
+        S->>S: vendor keys for this requester? else SKIPPED/NO_CREDENTIALS
         S->>L: tryConsume(limits) if limited
         L-->>S: false ⇒ SKIPPED/RATE_LIMITED
     end
@@ -539,7 +530,6 @@ src/
 ├─ app/api/
 │  ├─ v1/verify/route.ts                   VerificationRoute (POST)
 │  ├─ v1/verifications/[id]/route.ts       VerificationRoute (GET)
-│  ├─ v1/client/config/route.ts            ClientConfigRoute
 │  └─ health/route.ts
 ├─ server/
 │  ├─ container.ts
@@ -556,7 +546,7 @@ src/
 │  │  ├─ orchestrator/orchestrator.ts
 │  │  ├─ verifier/                            shared by every provider
 │  │  │  ├─ verifier.ts · verifier-registry.ts · base-verifier.ts
-│  │  │  └─ circuit-breaker.ts · with-timeout.ts · failures.ts · results.ts
+│  │  │  └─ circuit-breaker.ts · vendor-credentials.ts · with-timeout.ts · failures.ts · results.ts
 │  │  ├─ providers/                           one folder per vendor, nothing else
 │  │  │  ├─ verisoul/            verisoul-verifier.ts · types.ts · __fixtures__/ · verisoul-verifier.test.ts
 │  │  │  ├─ research-defender/   research-defender-verifier.ts · types.ts · __fixtures__/ · *.test.ts
@@ -566,7 +556,7 @@ src/
 │  │     └─ checks/  check.ts (Check, CheckMap) · default-checks.ts · score-check.ts · country-check.ts · duplicate-check.ts · verdict-check.ts
 │  ├─ repositories/  config-repository.ts · verification-repository.ts · mysql-rate-limiter.ts   (ALL SQL)
 │  ├─ db/            pool.ts
-│  ├─ clients/       http-client.ts
+│  ├─ clients/       http-client.ts · secret-store.ts · key-vault-secret-store.ts
 │  ├─ config/        env.ts
 │  ├─ logging/       logger.ts · pino-logger.ts
 │  ├─ shared/        clock.ts · id-generator.ts · ttl-cache.ts · errors.ts
@@ -584,8 +574,8 @@ Unit tests sit next to the file they test. Integration tests (real MySQL) live i
 
 ## 7. Adding a provider (the extensibility test)
 
-1. Create `providers/<code>/<Name>verifier.ts extends BaseVerifier`, implementing `callApi`, `mapResponse` and `clientAssets`. Add fixtures and a test.
-2. Add its env vars to `env.ts` and `.env.example`.
+1. Create `providers/<code>/<Name>verifier.ts extends BaseVerifier`, implementing `callApi`, `mapResponse` and `browserLoader`. Add fixtures and a test.
+2. Add its shared settings to `env.ts` and `.env.example`, and each requester's keys to Key Vault (`vendor-<code>-<requester>`).
 3. Add one `registry.register(...)` line in `container.ts`.
 4. SQL: insert a `providers` row, optionally `provider_rate_limits`, and `policies` rows with their checks in **SHADOW** mode.
 5. Deploy, compare its results with the ENFORCE provider's, then switch the policy to ENFORCE.
@@ -607,11 +597,11 @@ Phases and tasks use one numbering, the same as the task labels in each stub's `
 | 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests | 2c |
-| 4a | New flow server side: create / verify / sdk.js endpoints, `SdkScriptService` (§10; replaces `ClientConfigService`) | Phase 3 |
+| 4a | New flow server side: create / verify / sdk.js endpoints, `SdkScriptService` (§10) | Phase 3 |
 | 4b | Browser runtime (`UserVerifier.run`) and a test page | Phase 3 |
 | 4c | Env var renames and seed changes for the first release | Phase 3 |
 
-Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the same time: they touch different files and only meet through the types written in task 1. Stubs still label `ClientConfigService` as `'4'`; it is removed in 4a.
+Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the same time: they touch different files and only meet through the types written in task 1. 
 
 ---
 
@@ -637,7 +627,7 @@ Agreed 2026-12-23; not yet coded. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema
 | `v1/verify/route.ts` (changed) | `POST /v1/verify` (+ `OPTIONS`) | One-use `verificationId`; CORS origin check | `verificationService.complete(request, client)` → `200` |
 | `v1/verifications/[id]/route.ts` (unchanged) | `GET /v1/verifications/:id` | API key | `verificationService.getById(...)`, now with `status` |
 | `v1/sdk/route.ts` (new; `next.config` rewrites `/v1/sdk.js` to it) | `GET /v1/sdk.js` | Public | `sdkScriptService.getScript(requester, market)` → JavaScript |
-| `v1/client/config/route.ts` | **Removed** | | |
+| `v1/client/config/route.ts` | **Removed** (done in 3a/3b) | | |
 
 The visitor's IP is read from `X-Azure-ClientIP` by a small helper in `application/http.ts`, trusted only because App Service accepts traffic from our Front Door alone.
 
@@ -652,7 +642,7 @@ getById(publicId: string, requester: Requester): Promise<VerificationRecord | nu
 - `create`: validate the market (deactivated: `UnknownMarketError` → 400), insert the row as PENDING with `expires_at`, build `sdkUrl`.
 - `complete`: `repo.claim(publicId)` (PENDING → PROCESSING, once only; `NotFoundError` 404 / `ConflictError` 409), check `origin` against the requester's `allowedOrigins` (`ForbiddenError` 403), then the existing steps: policy → token / rate-limit gates → orchestrator → engine → `repo.complete(...)`. A save failure is still logged, not thrown.
 
-**`SdkScriptService`** replaces `ClientConfigService`:
+**`SdkScriptService`** (new):
 ```ts
 constructor(deps: { configRepo, policy, rateLimiter, registry, clock, log })
 getScript(requesterCode: string, market: string): Promise<{ source: string; etag: string }>
@@ -669,11 +659,11 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 | `VerifyContext` | `token?: string` → `clientData?: Record<string, string>` (e.g. `{ sessionId }` or `{ token, pass }`). **Add** `panelistId`, `sampleId`, `uniqueId`. |
 | `NormalizedResult.verdict` | `'REAL' \| 'FAKE' \| 'OTHER'`; `undefined` = empty decision (check skipped). |
 | `VerificationRecord` | **Add** `status` (`PENDING` / `PROCESSING` / `COMPLETED` / `EXPIRED`) and `completedAt`; decision fields optional until COMPLETED. |
-| `ClientAsset`, `ClientConfig` | **Removed** |
+| `ClientAsset`, `ClientConfig` | **Removed** (done) |
 
 ### 10.4 Domain layer
 
-- **`Verifier`**: `clientAssets()` becomes `browserLoader(): { source: string; config: Record<string, unknown> }`. `source` is the provider's plain-JS loader (`providers/<code>/browser-loader.ts`); `config` holds **public** values only (Verisoul project ID and SDK host; RD publishable key and environment). `FakeVerifier` returns a loader that yields a fixed token.
+- **`Verifier`** (**done in 3a/3b**): `clientAssets()` becomes `browserLoader(credentials): { source: string; config: Record<string, unknown> }`. `source` is the provider's plain-JS loader (`providers/<code>/browser-loader.ts`); `config` holds **public** values only (Verisoul project ID and SDK host; RD publishable key and environment). `FakeVerifier` returns a loader that yields a fixed token.
 - **`VerdictCheck`** (**done in 2a**): params gain `requireAllAllowedFlags` (Fake passes only if every allowed flag is raised and no other flag is, plus the country match). `OTHER` fails; `undefined` is skipped.
 - **Adapters**: Verisoul `callApi` sends `account.id = "{panelistId}-{projectId}"`; RD uses the v3 server-to-server search with the private key and the `token` header (see [CLIENT-SDK.md §6.4](CLIENT-SDK.md#64-what-our-server-does-with-the-tokens)). The RD URL contains the private key: never log it.
 - **Policy, orchestrator, decision engine, rate limiter, circuit breaker**: no change.
@@ -688,7 +678,7 @@ complete(id: string, outcome: VerificationOutcome): Promise<void>            // 
 findByPublicId(publicId: string, requesterId: number): Promise<VerificationRecord | null>
 ```
 
-**`config/env.ts`**: provider variables renamed as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). Add `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) and `VERIFICATION_TTL_SECONDS` (default 900).
+**`config/env.ts`**: provider variables renamed (**done in 3a/3b**) as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). Add `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) and `VERIFICATION_TTL_SECONDS` (default 900).
 
 **`shared/errors.ts`**: add `ConflictError` (409).
 

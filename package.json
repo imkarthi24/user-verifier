@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "next dev",
@@ -20,9 +20,12 @@
     "db:down": "dbmate --migrations-dir db/migrations --no-dump-schema rollback",
     "db:new": "dbmate --migrations-dir db/migrations new",
     "key:create": "node scripts/create-api-key.mjs",
+    "verisoul:test-page": "node scripts/verisoul-test-page.mjs",
     "check": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/keyvault-secrets": "^4.12.0",
     "mysql2": "^3.27.0",
     "next": "^16.5.3",
     "pino": "^10.4.0",
@@ -40,6 +43,7 @@
     "eslint-plugin-check-file": "^3.3.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }

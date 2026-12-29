@@ -2,8 +2,10 @@ import type { DecisionEngine } from '../domain/decision/decision-engine';
 import type { Orchestrator } from '../domain/orchestrator/orchestrator';
 import type { PolicyService } from '../domain/policy/policy-service';
 import { skippedResult } from '../domain/verifier/results';
+import type { VendorCredentials } from '../domain/verifier/vendor-credentials';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
 import type {
+  Credentials,
   DecisionOutcome,
   ProviderExecution,
   ProviderPlan,
@@ -20,6 +22,7 @@ import type { Logger } from '../logging/logger';
 
 export interface VerificationServiceDeps {
   policy: Pick<PolicyService, 'resolve'>;
+  credentials: Pick<VendorCredentials, 'get'>;
   rateLimiter: RateLimiter;
   orchestrator: Pick<Orchestrator, 'run'>;
   engine: Pick<DecisionEngine, 'decide'>;
@@ -47,10 +50,14 @@ export class VerificationService {
     const policy = await this.deps.policy.resolve(requester, input.market);
 
     // 2. Gate: which providers to call, which to skip
-    const { skipped, callable } = await this.fetchPlans(policy.plans, input.tokens, log);
+    const { skipped, callable, credentials } = await this.fetchPlans(policy.plans, requester, input.tokens, log);
 
     // 3. Call the rest in parallel
-    const called = await this.deps.orchestrator.run(callable, (plan) => this.contextFor(plan, publicId, input));
+    const called = await this.deps.orchestrator.run(callable, (plan) => ({
+      ...contextFor(plan, publicId, input),
+      requesterCode: requester.code,
+      credentials: credentials.get(plan.code)!,
+    }));
 
     // 4. Decide (keep policy order so responses are stable)
     const order = new Map(policy.plans.map((p, i) => [p.code, i]));
@@ -92,26 +99,34 @@ export class VerificationService {
 
   /**
    * Splits the policy's plans into providers to call and providers to skip.
-   * Token first (so no quota is spent without one), then the rate limit. Runs one plan at a time,
+   * Token, then the requester's vendor keys, then the rate limit (last, so no quota is spent without the others). Runs one plan at a time,
    * so quota is only consumed for providers that will really be called.
    */
   private async fetchPlans(
     plans: ProviderPlan[],
-    tokens: Record<string, string>,
+    requester: Requester,
+    tokens: VerificationInput['tokens'],
     log: Logger,
-  ): Promise<{ skipped: ProviderExecution[]; callable: ProviderPlan[] }> {
+  ): Promise<{ skipped: ProviderExecution[]; callable: ProviderPlan[]; credentials: Map<string, Credentials> }> {
     const skipped: ProviderExecution[] = [];
     const callable: ProviderPlan[] = [];
+    const credentials = new Map<string, Credentials>();
     for (const plan of plans) {
-      if (!tokens[plan.code]) {
+      if (Object.keys(tokens[plan.code] ?? {}).length === 0) {
         skipped.push({ plan, result: skippedResult('NO_TOKEN') });
+        continue;
+      }
+      const keys = await this.deps.credentials.get(plan.code, requester.code);
+      if (!keys) {
+        skipped.push({ plan, result: skippedResult('NO_CREDENTIALS') });
       } else if (plan.rateLimits.length > 0 && !(await this.consume(plan, log))) {
         skipped.push({ plan, result: skippedResult('RATE_LIMITED') });
       } else {
         callable.push(plan);
+        credentials.set(plan.code, keys);
       }
     }
-    return { skipped, callable };
+    return { skipped, callable, credentials };
   }
 
   /** A rate-limiter failure skips the provider rather than failing the request. */
@@ -123,18 +138,25 @@ export class VerificationService {
       return false;
     }
   }
+}
 
-  private contextFor(plan: ProviderPlan, publicId: string, input: VerificationInput): VerifyContext {
-    return {
-      publicId,
-      token: input.tokens[plan.code],
-      ip: input.ip,
-      userAgent: input.userAgent,
-      expectedCountry: input.expectedCountry,
-      projectId: input.projectId,
-      respondentId: input.respondentId,
-    };
-  }
+function contextFor(
+  plan: ProviderPlan,
+  publicId: string,
+  input: VerificationInput,
+): Omit<VerifyContext, 'requesterCode' | 'credentials'> {
+  return {
+    publicId,
+    clientData: input.tokens[plan.code],
+    ip: input.ip,
+    userAgent: input.userAgent,
+    expectedCountry: input.expectedCountry,
+    projectId: input.projectId,
+    campaignId: input.campaignId,
+    panelistId: input.panelistId,
+    sampleId: input.sampleId,
+    uniqueId: input.uniqueId,
+  };
 }
 
 function toResponse(publicId: string, outcome: DecisionOutcome): VerificationResponse {

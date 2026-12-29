@@ -81,7 +81,7 @@ We check the key (**401**), validate the body and the market (**400**), save the
 |---|---|---|---|
 | 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Check the page's `Origin`. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409 / 403** (no vendor is called) |
 | 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. A market we don't have uses the `ZZ` rows. Each row brings its own checks. Cached 30 s. | `PolicyService` | No |
-| 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `RateLimiter` | No |
+| 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; this requester has no usable keys for the vendor → `SKIPPED / NO_CREDENTIALS`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `VendorCredentials`, `RateLimiter` | No |
 | 4 | Call the remaining providers **in parallel**, server to server. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
 | 5 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
 | 6 | **Final decision: `INVALID` if any ENFORCE provider is `INVALID`**, else `VALID`. | `DecisionEngine` | No |
@@ -128,7 +128,7 @@ Geo lock stays in TPS and MDFL (we return `country`). Registration is out of sco
 src/app/api/              HTTP routes only. Parse, call one service, map errors. ~20 lines each.
 src/server/
   application/            The steps of a request: VerificationService, ApiKeyAuthenticator,
-                          ClientConfigService, request schema, HTTP helpers
+                          request schema, HTTP helpers
   domain/                 Business rules. No SQL, no HTTP framework.
     policy/               PolicyService
     orchestrator/         Orchestrator (parallel provider calls)
@@ -164,7 +164,7 @@ tests/                    API and integration tests (unit tests sit next to thei
 | Registry | `VerifierRegistry` | Look up an adapter by provider code. Startup fails if an active provider has no adapter. |
 | Typed map | `defaultChecks` (`Record<CheckType, Check>`) | Look up a check by its `type`. A check type with no class is a compile error. |
 | Config-driven checks | `policies.checks` + `checks/` | A rule change is a DB update, not a code change. Params are validated with zod. |
-| Circuit breaker | `CircuitBreaker`, one per provider | A dead vendor is skipped for 30 s instead of costing a full timeout on every request. |
+| Circuit breaker | `CircuitBreaker`, one per provider and requester | A dead vendor is skipped for 30 s instead of costing a full timeout on every request. |
 
 ### Adding a provider
 
@@ -189,7 +189,7 @@ Full details in [DB-SCHEMA.md](DB-SCHEMA.md).
 | What happened | `verification_requests`, `provider_results`, `provider_raw_responses` |
 | Counters | `rate_limit_counters` |
 
-**No secrets in the database.** Vendor keys are env vars, read only by `config/env.ts`.
+**No secrets in the database.** Each requester has its own vendor keys, kept in Azure Key Vault (locally: `.env`). See [DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration).
 
 ---
 
