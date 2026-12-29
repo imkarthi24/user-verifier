@@ -31,7 +31,6 @@ export interface VerificationInput {
   panelistId?: number;
   sampleId?: number;
   uniqueId?: string; // the caller's unique id for this respondent
-  respondentId?: string;
   requestType?: string;
   dfpScore?: number; // 0–100
   expectedCountry?: string; // ISO-2, upper case
@@ -41,6 +40,12 @@ export interface VerificationInput {
   retryCount: number;
   tokens: Record<string, Record<string, string>>; // provider code → what its browser loader returned
 }
+
+/** What the caller's server sends. Stored in verification_requests.input. */
+export type CallerInput = Omit<VerificationInput, keyof ClientInfo | 'tokens'>;
+
+/** What comes from the visitor's browser. Personal data. Stored in verification_requests.client. */
+export type ClientInfo = Pick<VerificationInput, 'ip' | 'userAgent' | 'retryCount'>;
 
 // ---------------------------------------------------------------- policy
 
@@ -75,7 +80,6 @@ export interface PolicySnapshotEntry {
 }
 
 export interface ResolvedPolicy {
-  countryId: number;
   plans: ProviderPlan[]; // ENFORCE + SHADOW only
   snapshot: PolicySnapshotEntry[]; // includes OFF providers; stored on the request
 }
@@ -154,15 +158,26 @@ export interface DecisionOutcome {
 
 // ---------------------------------------------------------------- persistence + API
 
-export interface VerificationRecordToSave {
+export interface NewVerification {
   publicId: string;
+  requesterId: number;
+  input: CallerInput;
+  createdAt: Date;
+  expiresAt: Date;
+}
+
+/** A verification that this request, and no other, may now complete. */
+export interface ClaimedVerification {
+  id: string; // internal row id
   requester: Requester;
-  countryId: number;
-  input: VerificationInput;
+  input: CallerInput;
+}
+
+export interface CompletedVerification {
   outcome: DecisionOutcome;
   policySnapshot: PolicySnapshotEntry[];
   latencyMs: number;
-  createdAt: Date;
+  completedAt: Date;
 }
 
 export interface ProviderSummary {
@@ -187,6 +202,9 @@ export interface VerificationResponse {
 }
 
 /** Body of a 200 response from GET /v1/verifications/:id. */
-export interface VerificationRecord extends VerificationResponse {
+export interface VerificationRecord extends Partial<Omit<VerificationResponse, 'verificationId'>> {
+  verificationId: string;
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'EXPIRED'; // the decision fields are only there when COMPLETED
   createdAt: string; // ISO-8601 UTC
+  completedAt: string | null;
 }

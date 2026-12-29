@@ -47,7 +47,7 @@ Step by step:
 
 | # | Who | What |
 |---|---|---|
-| 1 | **Caller server** | `POST /v1/verifications` with its API key and the inputs. We validate them, check the market, save the row as `PENDING` (valid ~15 min) and return `verificationId` and `sdkUrl`. |
+| 1 | **Caller server** | `POST /v1/verifications` with its API key and the inputs. We validate them, check the market, save the row as `PENDING` (valid ~5 min) and return `verificationId` and `sdkUrl`. |
 | 2 | **Caller server** | Renders the validation page with the `verificationId` and `<script src="{sdkUrl}">`. |
 | 3 | **Browser** | Loads `/v1/sdk.js?requester=…&market=…`, served from the Front Door cache. The script contains only the loaders for providers that policy enables for that requester and market. |
 | 4 | **Our script** | Loads those vendor SDKs in parallel and collects their tokens (Verisoul `session_id`; RD `token` + `pass` value). A provider whose SDK fails just has no token. |
@@ -92,7 +92,7 @@ Response `201`:
 ```json
 {
   "verificationId": "01JF8Z3K7Q2M5N9P4R6S8T0V1W",
-  "expiresAt": "2026-12-23T10:15:00.000Z",
+  "expiresAt": "2026-12-23T10:05:00.000Z",
   "sdkUrl": "https://<front-door-host>/v1/sdk.js?requester=TPSWEB&market=US"
 }
 ```
@@ -173,7 +173,7 @@ Rules for callers:
 |---|---|
 | User edits the inputs (`dfpScore`, `geoLock`, ids) | Inputs come only from the caller's server, with its API key. The browser sends nothing but vendor tokens. |
 | User fakes the result | The browser never receives the decision. The caller's server reads it from us. (Today a user can fake RD's result by editing `hdnValiduserrd`.) |
-| User replays an old, clean verification | Each `verificationId` works once, expires in ~15 min, and is tied to the panelist and project the caller registered. |
+| User replays an old, clean verification | Each `verificationId` works once, expires in ~5 min, and is tied to the panelist and project the caller registered. |
 | Spam on `sdk.js` | Served from the Front Door cache; junk query parameters are not part of the cache key. |
 | Spam on `/v1/verify` | Without a real `PENDING` id: fast `404`, no vendor call, no write. Vendor calls can't exceed the pages callers render. WAF rate limit per client IP on top. |
 | Leaked or stolen API key | Never in the browser; stored as a hash; rotatable; optional WAF rule allowing only the callers' server IPs on the server-to-server endpoints. |

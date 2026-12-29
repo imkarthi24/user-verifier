@@ -1,6 +1,6 @@
 # VerificationService: Database Schema
 
-Status: **Final, v1.0** (2026-12-22), updated 2026-12-28: checks moved into `policies`. **Planned changes for the new verification flow are listed in §8** (agreed 2026-12-23, not yet migrated). Engine: MySQL 8.0.16+, InnoDB, `utf8mb4`.
+Status: v1.0 (2026-12-22), updated 2026-12-30: checks live in `policies`; `verification_requests` stores the caller's input as JSON. Seed changes still to come are in §8. Engine: MySQL 8.0.16+, InnoDB, `utf8mb4`.
 Based on: the 13-table ER diagram, plus the Detailed Design §7 and §10.
 DDL: [`db/migrations/`](../db/migrations/) (dbmate). Seed data: [`db/seed.sql`](../db/seed.sql). **If this doc and the migrations disagree, the migrations win.** Fix the doc in the same PR. Schema changes are new migration files; never edit a migration that has run anywhere.
 
@@ -26,7 +26,6 @@ erDiagram
     providers  ||--o{ provider_rate_limits : has
     provider_rate_limits ||--o{ rate_limit_counters : "counts per window"
     requesters ||--o{ verification_requests : sends
-    countries   ||--o{ verification_requests : market
     verification_requests ||--o{ provider_results : "one per provider"
     providers  ||--o{ provider_results : produced
     provider_results ||--o| provider_raw_responses : raw
@@ -47,7 +46,7 @@ All master/config tables also have `created_by` / `updated_by` → `users.id`. T
 | `Policy.on_threshold_reach_action` | Removed | It overlapped with `provider_rate_limits.on_limit_action`. |
 | `Policy.execution_priority` | Removed | Providers are called in parallel, so order has no effect. |
 | `js_assets` | **Removed.** Each provider's browser loader lives in code next to its adapter; `/v1/sdk.js` combines them | Loader code and script URLs change only with the adapter code. See §3.B. |
-| `request` (joined "via code") | `verification_requests` (joins by FK) | Adds every Decision Engine input: flow, DFP score, expected country, geo-lock, IP, platform. Exposes `public_id`, not the auto-increment id. |
+| `request` (joined "via code") | `verification_requests` (joins by FK) | The caller's inputs are one JSON column, so callers can differ. Exposes `public_id`, not the auto-increment id. |
 | `response` | Merged into `verification_requests` | There is exactly one final answer per request, so the separate table only added a join. |
 | `Provider_result_log` | `provider_results` + `provider_raw_responses` | Adds mode, skip reason, normalized fields and per-check results. Raw JSON moves to its own table so it can be purged. |
 | `audit_log` | **Removed.** Every group B table has `created_at`, `created_by`, `updated_at`, `updated_by` | Simpler: no extra writes in each admin change. The trade-off is no history of earlier values (§3.A). |
@@ -202,14 +201,14 @@ The name is built from `providers.code` and `requesters.code`: lower case, with 
 - **Key Vault unreachable, or a new value is invalid:** the last good keys are used for up to an hour. To stop a key at once, revoke it at the vendor.
 
 #### `provider_rate_limits`
-A limit is shared by **all requesters**: Verisoul's 250,000 per day is the total, although each requester has its own vendor keys.
+A limit is shared by **all requesters**: Verisoul's 250,000 per day is the total, although each requester has its own vendor keys. We stop at 240,000, because a retry is a second call but is counted once.
 
 Optional. **No active row means no limit and no counting.** More than one row is allowed, e.g. a per-minute limit and a per-day limit.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | id | INT UNSIGNED PK AI | | |
 | provider_id | INT UNSIGNED FK → providers | N | |
-| limit_max | INT UNSIGNED | N | e.g. 250000 |
+| limit_max | INT UNSIGNED | N | e.g. 240000 |
 | window_seconds | INT UNSIGNED | N | e.g. 86400 |
 | on_limit_action | ENUM('SKIP') | N | Only SKIP for now. The enum leaves room for `ALERT_ONLY` later. |
 | is_active | BOOLEAN | N | default TRUE |
@@ -294,10 +293,12 @@ The service reserves a call with one atomic statement **before** calling the pro
 ```sql
 INSERT INTO rate_limit_counters (provider_rate_limit_id, window_start, request_count)
 VALUES (?, ?, LAST_INSERT_ID(1))
-ON DUPLICATE KEY UPDATE request_count = LAST_INSERT_ID(request_count + 1);
-SELECT LAST_INSERT_ID();   -- the new count; > limit_max ⇒ SKIP
+ON DUPLICATE KEY UPDATE request_count =
+  IF(request_count < :limit_max, LAST_INSERT_ID(request_count + 1), request_count + LAST_INSERT_ID(0));
+-- the statement's insertId is the new count; 0 = the limit was reached and the counter is unchanged ⇒ SKIP
 ```
-Both statements **must run on the same connection** (`LAST_INSERT_ID()` is per connection), i.e. on one connection taken from the pool (`pool.getConnection()`), not two separate `pool.query()` calls. The `LAST_INSERT_ID(1)` in `VALUES` matters. Without it, the first call of a new window would read a stale value from an earlier statement.
+A provider with several limits does this for each one in a single transaction, and rolls back if any is reached: a refused call counts against no limit. A database error also means SKIP.
+
 A nightly job deletes windows older than 7 days. Windows are aligned to the clock: a daily limit resets at 00:00 UTC.
 
 ---
@@ -305,33 +306,36 @@ A nightly job deletes windows older than 7 days. Windows are aligned to the cloc
 ### D. Transactional
 
 #### `verification_requests`
-One row per verification. It holds the inputs **and** the final answer. (Planned: the row is created by `POST /v1/verifications` and completed by `POST /v1/verify`; see §8.) This merges the ER diagram's `request` and `response` tables.
+One row per verification: what the caller sent, and the final answer. The database needs the columns; everything else the caller sends is in `input`, because it is written once, read back as a whole and may differ per caller.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | id | BIGINT UNSIGNED PK AI | | Internal only |
 | public_id | CHAR(26) | N | **UNIQUE**. ULID, returned as `verificationId` |
-| requester_id | INT UNSIGNED FK → requesters | N | Taken from the API key |
-| flow | ENUM('SURVEY','REGISTRATION') | N | Copied from the requester at the time of the request |
-| platform | ENUM('WEB','MOBILE_WEB','APP') | N | default WEB |
-| country_id | INT UNSIGNED FK → countries | N | The market sent by the caller |
-| project_id | INT UNSIGNED | Y | Caller's project |
-| campaign_id | INT UNSIGNED | Y | Fixes the ER typo `campion_id` |
-| respondent_id | VARCHAR(64) | Y | Caller's user/panelist id |
-| request_type | VARCHAR(32) | Y | Kept from the ER diagram; free label from the caller |
-| dfp_score | DECIMAL(5,2) | Y | Input to the SCORE check |
-| expected_country | CHAR(2) | Y | Input to the COUNTRY / VERDICT checks |
-| geo_lock | BOOLEAN | N | default FALSE |
-| ip_address | VARCHAR(45) | Y | Respondent IP |
-| user_agent | VARCHAR(512) | Y | |
-| client_retry_count | TINYINT UNSIGNED | N | Browser token retries (0–3) |
-| decision | ENUM('VALID','INVALID') | N | **Final answer** |
+| requester_id | INT UNSIGNED FK → requesters | N | Taken from the API key. A requester can read only its own rows |
+| market | CHAR(2) | N | As sent by the caller, also when we don't have that market and used the `ZZ` policies. No FK for that reason |
+| status | ENUM('PENDING','PROCESSING','COMPLETED') | N | default PENDING. A PENDING row past `expires_at` is reported as `EXPIRED` (no job needed) |
+| expires_at | DATETIME(3) | N | Created + 5 min |
+| input | JSON | N | What the caller sent: `platform`, `projectId`, `panelistId`, `sampleId`, `campaignId`, `uniqueId`, `requestType`, `dfpScore`, `expectedCountry`, `geoLock`. Validated by `application/schemas.ts` |
+| client | JSON | Y | **Personal data:** `ip`, `userAgent`, `retryCount`. Set when claimed. Separate, so it can be cleared early |
+| decision | ENUM('VALID','INVALID') | Y | **Final answer.** Set when COMPLETED |
 | reasons | JSON | Y | e.g. `["verisoul:SCORE_BELOW_THRESHOLD"]` |
 | resolved_country | CHAR(2) | Y | Country reported by the ENFORCE provider(s), if any |
-| policy_snapshot | JSON | N | `[{provider, mode, version}]` used for this decision, so it can be explained later |
-| latency_ms | INT UNSIGNED | N | Total time inside the service |
+| policy_snapshot | JSON | Y | `[{provider, mode, version}]` used for this decision, so it can be explained later |
+| latency_ms | INT UNSIGNED | Y | Time to reach the decision |
 | created_at | DATETIME(3) | N | |
+| completed_at | DATETIME(3) | Y | |
 
-Indexes: UNIQUE `(public_id)`; `(requester_id, created_at)`; `(project_id, respondent_id)`; `(created_at)`.
+A CHECK constraint keeps `decision` and `completed_at` in step with `status`. Browser tokens are never stored.
+
+Single-use claim: only one request can change the row from PENDING.
+```sql
+UPDATE verification_requests SET status = 'PROCESSING', client = ?
+ WHERE public_id = ? AND status = 'PENDING' AND expires_at > ?;
+-- 1 row changed → proceed; 0 rows → unknown, expired or already used
+```
+If the process stops halfway, the row stays PROCESSING; callers treat anything but COMPLETED as VALID.
+
+Indexes: UNIQUE `(public_id)`; `(requester_id, created_at)`; `(created_at)`. If support needs to search by a field inside `input`, add a generated column with an index for it; the stored data doesn't change.
 
 #### `provider_results`
 One row per provider that was **considered** (ENFORCE or SHADOW), including providers that were skipped. Providers in OFF mode get no row, as the Detailed Design specifies.
@@ -345,17 +349,12 @@ One row per provider that was **considered** (ENFORCE or SHADOW), including prov
 | skip_reason | ENUM('RATE_LIMITED','NO_TOKEN','NO_CREDENTIALS','CIRCUIT_OPEN') | Y | Set only when SKIPPED |
 | provider_reference | VARCHAR(128) | Y | Verisoul session id or RD request id, for looking up the call in the vendor's dashboard |
 | score | DECIMAL(5,2) | Y | Normalized 0–100 |
-| threshold_used | DECIMAL(5,2) | Y | The threshold the SCORE check compared against |
 | country | CHAR(2) | Y | Normalized; NULL = unknown/WW |
 | is_duplicate | BOOLEAN | Y | |
-| verdict | ENUM('REAL','FAKE') | Y | |
-| flags | JSON | Y | e.g. `["vpn"]` |
-| check_results | JSON | Y | `[{"type":"SCORE","passed":false,"reason":"SCORE_BELOW_THRESHOLD"}]` |
-| decision | ENUM('VALID','INVALID') | N | This provider's verdict. It only affects the final answer if mode = ENFORCE |
-| http_status | SMALLINT UNSIGNED | Y | |
-| attempt_count | TINYINT UNSIGNED | N | 1 + retries |
-| error_message | VARCHAR(500) | Y | |
+| vendor_verdict | ENUM('REAL','FAKE','OTHER') | Y | What the **vendor** said. `OTHER` = a value we don't know, e.g. `Suspicious` |
+| decision | ENUM('VALID','INVALID') | N | What **we** decided for this provider. It only affects the final answer if mode = ENFORCE |
 | latency_ms | INT UNSIGNED | Y | |
+| details | JSON | N | Read for a single case, not searched: `policyVersion`, `reasons`, `checks` (with `thresholdUsed`), `flags`, `httpStatus`, `attemptCount`, `errorMessage` |
 | created_at | DATETIME(3) | N | |
 
 Indexes: UNIQUE `(request_id, provider_id)`; `(provider_id, created_at)` (for shadow comparison and per-provider reporting).
@@ -378,7 +377,7 @@ The vendor's payload, kept separate so it can be purged on a different schedule 
 | Q1 | Every request: auth | `requester_api_keys WHERE key_hash=? AND is_active` → join `requesters` | UNIQUE `key_hash` (cache 60 s) |
 | Q2 | Every request: policy | policy rows for `requester_id=?` and `country_id IN (market, ZZ)` (with their checks) + provider + rate limits | UNIQUE `(requester_id, country_id, provider_id)`. **Cached 30 s per requester+market** |
 | Q3 | Per rate-limited provider call | Counter upsert (§3.C) | PK |
-| Q4 | Every request: save | 1 insert into `verification_requests` + N into `provider_results` + N into `provider_raw_responses`, **one transaction** | — |
+| Q4 | Every request: save | One insert (create), one `UPDATE` (claim), then **one transaction**: update the row + N into `provider_results` + N into `provider_raw_responses` | UNIQUE `public_id`, PK |
 | Q5 | `GET /v1/verifications/{id}` | `WHERE public_id=?` + results | UNIQUE `public_id` |
 | Q6 | Shadow comparison report | `provider_results WHERE provider_id=? AND created_at BETWEEN …` joined to the ENFORCE row of the same request | `(provider_id, created_at)` |
 
@@ -388,13 +387,16 @@ The vendor's payload, kept separate so it can be purged on a different schedule 
 
 TPSWEB, market IN, Verisoul ENFORCE, RD OFF, dfpScore 60, Verisoul score 52:
 ```
-verification_requests: public_id=01JF…, requester=TPSWEB, flow=SURVEY, country=IN, dfp_score=60,
+verification_requests: public_id=01JF…, requester=TPSWEB, market=IN, status=COMPLETED,
+                       input={"platform":"WEB","projectId":123,"dfpScore":60,"geoLock":false},
                        decision=INVALID, reasons=["verisoul:SCORE_BELOW_THRESHOLD"],
                        policy_snapshot=[{"provider":"verisoul","mode":"ENFORCE","version":3},
                                         {"provider":"research_defender","mode":"OFF","version":2}]
-provider_results:      provider=verisoul, mode=ENFORCE, status=OK, score=52, threshold_used=60,
-                       check_results=[{"type":"SCORE","passed":false,"reason":"SCORE_BELOW_THRESHOLD"}],
-                       decision=INVALID, attempt_count=1, latency_ms=410
+provider_results:      provider=verisoul, mode=ENFORCE, status=OK, score=52, decision=INVALID, latency_ms=410,
+                       details={"policyVersion":3,"attemptCount":1,"httpStatus":200,"flags":[],
+                                "reasons":["verisoul:SCORE_BELOW_THRESHOLD"],
+                                "checks":[{"type":"SCORE","passed":false,"skipped":false,
+                                           "reason":"SCORE_BELOW_THRESHOLD","thresholdUsed":60}]}
                        (no row for research_defender: it was OFF)
 ```
 
@@ -423,7 +425,7 @@ The schema was finalized on these assumptions. If one turns out wrong, the impac
 
 | # | Assumption | If wrong |
 |---|---|---|
-| 1 | A market is a country (ISO-2). | Markets like `CA-FR` mean `countries` becomes `markets` with a longer code. It's a migration, but only `policies` and `verification_requests` reference it. |
+| 1 | A market is a country (ISO-2). | Markets like `CA-FR` mean `countries` becomes `markets` with a longer code. It's a migration, but only `policies` references it, and `verification_requests.market` gets longer. |
 | 2 | Policy is per requester × market (as in the ER diagram). | If it should be per market only, drop `policies.requester_id` and change the UNIQUE key. |
 | 3 | Raw responses are kept 90 days; decisions 13 months (§6). | Change the purge job's settings only. No schema change. |
 | 4 | DFP score is 0–100. | Normalize it in the API layer. No schema change. |
@@ -431,45 +433,9 @@ The schema was finalized on these assumptions. If one turns out wrong, the impac
 
 ---
 
-## 8. Planned changes (agreed 2026-12-23, not yet migrated)
+## 8. Planned changes
 
-From the new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) and the first-release rules ([PENDING-DECISIONS.md](PENDING-DECISIONS.md) decisions 4 and 7). These go into a **new** migration when coding resumes; the v1.0 migration is not edited.
-
-### `verification_requests`: created first, completed later
-
-The caller's server creates the row (`POST /v1/verifications`) before the page is shown; the browser call (`POST /v1/verify`) completes it.
-
-| Change | Column | Type | Notes |
-|---|---|---|---|
-| Add | status | ENUM('PENDING','PROCESSING','COMPLETED') | N, default PENDING. The API reports `EXPIRED` for a PENDING row past `expires_at` (no job needed). |
-| Add | expires_at | DATETIME(3) | N. Created + ~15 min. `/v1/verify` only accepts unexpired PENDING rows. |
-| Add | completed_at | DATETIME(3) | Y. Set when the decision is saved. |
-| Add | panelist_id | INT UNSIGNED | Y. Verisoul `account.id` = `{panelistId}-{projectId}` |
-| Add | sample_id | INT UNSIGNED | Y. Caller's sample (`SID`) |
-| Add | unique_id | VARCHAR(64) | Y. Caller's respondent unique id (RD `sn_ud`) |
-| Change | decision | ENUM('VALID','INVALID') | Now **nullable**: empty until COMPLETED |
-| Change | policy_snapshot | JSON | Now **nullable**: set at completion |
-| Change | latency_ms | INT UNSIGNED | Now **nullable**: time spent in `/v1/verify` |
-| Review | respondent_id | VARCHAR(64) | Overlaps `unique_id` / `panelist_id`; keep or drop when migrating |
-
-### `verification_provider_results`
-
-| Change | Column | Type | Notes |
-|---|---|---|---|
-| Change | verdict | ENUM('REAL','FAKE','OTHER') | Add `OTHER`: a verdict the adapter didn't recognise. `VerdictCheck` fails it. The code already uses it (task 2a). |
-
-Single-use claim, in `/v1/verify`:
-```sql
-UPDATE verification_requests
-   SET status = 'PROCESSING'
- WHERE public_id = ? AND status = 'PENDING' AND expires_at > UTC_TIMESTAMP(3);
--- 1 row changed → proceed; 0 rows → 404 (unknown/expired) or 409 (already used)
-```
-`ip_address` and `user_agent` are filled in at this step from the browser's request (`X-Azure-ClientIP`).
-
-Indexes: add `(status, expires_at)` for the purge and for reports on verifications that never completed.
-
-Hot paths change accordingly: Q4 becomes **one insert** at creation, plus at completion one claim `UPDATE`, then one transaction that updates the row and inserts the provider results and raw responses. Q5 (`GET /v1/verifications/{id}`) is unchanged.
+Until the first shared or production database exists, schema changes are made in `init.sql` itself. After that, each one needs its own migration.
 
 ### Seed changes for the first release
 

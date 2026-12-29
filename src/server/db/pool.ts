@@ -32,15 +32,19 @@ export function getPool(): mysql.Pool {
 }
 
 /** Runs fn on ONE connection inside a transaction: commits, or rolls back and rethrows. */
-export async function withTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {
-  const conn = await getPool().getConnection();
+export async function withTransaction<T>(
+  pool: Pick<mysql.Pool, 'getConnection'>,
+  fn: (conn: mysql.PoolConnection) => Promise<T>,
+): Promise<T> {
+  const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const result = await fn(conn);
     await conn.commit();
     return result;
   } catch (err) {
-    await conn.rollback();
+    // A connection that can't roll back is broken: drop it, and report the original error.
+    await conn.rollback().catch(() => conn.destroy());
     throw err;
   } finally {
     conn.release();

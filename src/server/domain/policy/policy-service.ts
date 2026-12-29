@@ -46,7 +46,7 @@ export class PolicyService {
 
   private async load(requester: Requester, market: string): Promise<ResolvedPolicy> {
     const { repo } = this.deps;
-    const { countryId, isoCodes } = await this.findMarket(requester, market);
+    const isoCodes = await this.marketsFor(requester, market);
 
     const rows = effectiveRows(await repo.loadPolicyRows(requester.id, isoCodes));
     const runnable = rows.filter((row) => row.mode !== 'OFF').map((row) => row.providerId);
@@ -59,22 +59,21 @@ export class PolicyService {
       if (plan) plans.push(plan);
       snapshot.push({ provider: row.providerCode, mode: plan?.mode ?? 'OFF', version: row.version });
     }
-    return { countryId, plans, snapshot };
+    return { plans, snapshot };
   }
 
-  private async findMarket(requester: Requester, market: string): Promise<{ countryId: number; isoCodes: string[] }> {
+  /** Whose policy rows to load. */
+  private async marketsFor(requester: Requester, market: string): Promise<string[]> {
     const { repo, log } = this.deps;
     const country = await repo.findCountry(market);
     if (country) {
       if (!country.isActive) throw new UnknownMarketError(`Market "${market}" is not active`);
-      return { countryId: country.id, isoCodes: [market, DEFAULT_MARKET] };
+      return [market, DEFAULT_MARKET];
     }
 
-    const fallback = await repo.findCountry(DEFAULT_MARKET);
-    if (!fallback) throw new Error(`The countries table has no ${DEFAULT_MARKET} row (see db/seed.sql)`);
-    // The request is saved under ZZ, so this line (and the request's own log lines) show the real market.
+    if (!(await repo.findCountry(DEFAULT_MARKET))) throw new Error(`The countries table has no ${DEFAULT_MARKET} row (see db/seed.sql)`);
     log.warn({ requester: requester.code, market }, 'market not in the countries table; using the default policies');
-    return { countryId: fallback.id, isoCodes: [DEFAULT_MARKET] };
+    return [DEFAULT_MARKET];
   }
 
   /** null = this provider doesn't run. */

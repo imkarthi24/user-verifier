@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-28):** Phases 1 and 2 are done. In Phase 3, the code for 3a and 3b is written and tested against the documented responses; both still have to be **confirmed with real sandbox credentials**. 3c is next and needs no vendor access.
+> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so is 3c: verifications are rate limited and saved. 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. Phase 4 is next.
 
 ---
 
@@ -155,11 +155,11 @@ This is the most important test suite in the project: a wrong check either block
 - No API key appears in `raw.request` or in any log line.
 - Confirmed against real data: RD returns `country_code` (needed for geo lock); Verisoul's `decision` values and risk-signal names.
 
-### 3c: Rate limiter and storage
+### 3c: Rate limiter and storage (done)
 
 **Build:**
 - `MySqlRateLimiter.tryConsume()` and `isOver()`.
-- A new migration for the `verification_requests` changes ([DB-SCHEMA.md §8](DB-SCHEMA.md)).
+- `verification_requests` with the caller's input as JSON, and a shorter `provider_results` ([DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional)). Changed in `init.sql` itself.
 - `VerificationRepository`: `create()`, `claim()`, `complete()` (one transaction) and `findByPublicId()`.
 
 **Files:** `src/server/repositories/mysql-rate-limiter.ts`, `src/server/repositories/verification-repository.ts`, `db/migrations/`, `tests/integration/`
@@ -182,9 +182,11 @@ This is the most important test suite in the project: a wrong check either block
 **Build:**
 - `POST /v1/verifications` (API key): validate, save as PENDING, return `verificationId`, `expiresAt`, `sdkUrl` → `VerificationService.create()`.
 - `POST /v1/verify` (and `OPTIONS`): claim the id once, check the page's origin, read the visitor's IP from `X-Azure-ClientIP`, run the pipeline, save → `VerificationService.complete()`.
-- `GET /v1/verifications/:id`: add `status` and `completedAt`; report `EXPIRED`.
+- `GET /v1/verifications/:id`: `status`, `completedAt` and `EXPIRED` are done (3c).
 - `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService`.
-- Request schemas: split today's body into `VerificationInput` and `VerifyRequest`. Make `projectId`, `panelistId` and `uniqueId` required: without them the vendors can't be called.
+- Request schemas: split today's body into `VerificationInput` and `VerifyRequest`. Required fields depend on the requester's flow; a missing one is a 400, so callers notice it while testing:
+  - **Survey:** `market`, `projectId`, `panelistId`, `uniqueId`. A missing `dfpScore` is logged as a warning, because RD's score check is then skipped.
+  - **Registration:** `market`, `uniqueId`. The Verisoul adapter then uses `uniqueId` as the account id.
 
 **Files:** `src/app/api/v1/verifications/route.ts`, `src/app/api/v1/verify/route.ts`, `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/verification-service.ts`, `application/sdk-script-service.ts`, `application/schemas.ts`, `domain/types.ts`
 
@@ -357,6 +359,7 @@ These depend on other people and block later phases, so start them first. The op
 
 | Item | Who | Needed by |
 |---|---|---|
+| Can TPS and MDFL send `projectId`, `panelistId`, `uniqueId` and `dfpScore` from their server before the page is shown? Which ids would other callers have? | TPS / MDFL teams | 4a |
 | Sandbox credentials for Verisoul and RD; save real responses as fixtures | Vendors | 3a, 3b |
 | RD: does the v3 search return `country_code`? | RD | Finishing 3b |
 | Verisoul: billing basis | Verisoul | Phase 6 |

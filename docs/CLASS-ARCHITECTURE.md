@@ -67,7 +67,7 @@ classDiagram
     class CountryCheck
     class DuplicateCheck
     class VerdictCheck
-    class VerificationRepository { +save(record); +findByPublicId(id) }
+    class VerificationRepository { +create(row); +claim(id); +complete(id, result); +findByPublicId(id) }
     class ConfigRepository { +findApiKey(hash); +loadPolicyRows(reqId, isoCodes); ... }
 
     VerificationRoute --> ApiKeyAuthenticator
@@ -126,7 +126,7 @@ export interface VerificationInput {
   market: string;                       // ISO-2
   platform: Platform;
   projectId?: number; campaignId?: number; panelistId?: number; sampleId?: number;
-  uniqueId?: string; respondentId?: string; requestType?: string;
+  uniqueId?: string; requestType?: string;
   dfpScore?: number;                    // 0–100
   expectedCountry?: string; geoLock: boolean;
   ip?: string; userAgent?: string; retryCount: number;
@@ -145,7 +145,6 @@ export interface CheckConfig { type: CheckType; params: unknown }
 export interface RateLimitConfig { id: number; limitMax: number; windowSeconds: number }
 
 export interface ResolvedPolicy {
-  countryId: number;
   plans: ProviderPlan[];                // ENFORCE + SHADOW only; OFF already removed
   snapshot: { provider: string; mode: Mode; version: number }[];  // incl. OFF, stored on the request
 }
@@ -215,13 +214,13 @@ getById(publicId: string, requester: Requester): Promise<VerificationRecord | nu
 ```
 `verify()` runs these steps in order:
 1. `publicId = ids.ulid()`; start the timer.
-2. `policy = await this.policy.resolve(requester, input.market)`.
+2. `policy = await this.policy.resolve(requester, input.market)`. Then `repo.create(...)` and `repo.claim(...)`; two separate requests once 4a splits this method.
 3. **Gate** each plan, in this order:
    - `input.tokens[code]` is missing → `SKIPPED / NO_TOKEN`. Every provider needs a browser token. This check comes first so no quota is spent without a token.
    - `plan.rateLimits.length > 0` and `!await rateLimiter.tryConsume(plan.rateLimits)` → `SKIPPED / RATE_LIMITED`.
 4. `executions = await orchestrator.run(callablePlans, ctx)`, then merge in the skipped results.
 5. `outcome = engine.decide(executions, checkInput)`.
-6. `await repo.save(...)`. **If the save fails, log at ERROR level and still return the decision.** Our DB problem must not block the respondent, and the decision is already made.
+6. `await repo.complete(...)`. **If this or step 2's save fails, log at ERROR level and still return the decision.** Our DB problem must not block the respondent, and the decision is already made.
 7. Map to the response DTO: `{ verificationId, decision, reasons, country, providers[] }`. Each provider entry carries its own `policyVersion`, because policy rows are versioned per provider. A single top-level version would be ambiguous.
 
 - **It never throws because of a provider.** Only auth/validation errors (from the route), a deactivated market or a failed config lookup can fail a request.
@@ -248,8 +247,8 @@ interface RateLimiter {
   isOver(limits: RateLimitConfig[]): Promise<boolean>;      // read-only
 }
 ```
-- `MySqlRateLimiter` uses the `LAST_INSERT_ID` upsert from DB-SCHEMA §3.C, one per limit, on one connection. The window start is `floor(now / windowSeconds) * windowSeconds`, taken from the injected `Clock`.
-- **A DB error returns `false`, which skips the provider, and is logged at ERROR level.** This matches the Detailed Design's "store down ⇒ limited providers skipped".
+- `MySqlRateLimiter` uses the atomic upsert from DB-SCHEMA §3.C: one statement for one limit, one transaction for several. A refused call counts against no limit. The window start is `floor(now / windowSeconds) * windowSeconds`, taken from the injected `Clock`.
+- **In `tryConsume`, a DB error returns `false`, which skips the provider, and is logged at ERROR level.** This matches the Detailed Design's "store down ⇒ limited providers skipped".
 - **Test (integration, real MySQL):** 100 parallel `tryConsume` calls with a limit of 50 → exactly 50 `true`; a new window resets the count; with two limits, the stricter one wins.
 
 #### `Orchestrator`: `orchestrator/orchestrator.ts`
@@ -401,9 +400,12 @@ touchApiKey(id: number, at: Date): Promise<void>
 
 #### `VerificationRepository`: writes and lookups of results
 ```ts
-save(record: VerificationRecordToSave): Promise<void>   // ONE transaction: request + provider_results + raw responses
-findByPublicId(publicId: string, requesterId: number): Promise<VerificationRecord | null>
+create(row: NewVerification): Promise<void>                                  // PENDING row
+claim(publicId: string, client: ClientInfo, now: Date): Promise<ClaimedVerification | 'NOT_FOUND' | 'EXPIRED' | 'ALREADY_USED'>   // succeeds once
+complete(id: string, result: CompletedVerification): Promise<void>           // ONE transaction: row + provider_results + raw responses
+findByPublicId(publicId: string, requesterId: number, now: Date): Promise<VerificationRecord | null>
 ```
+Long vendor text is shortened to fit its column, so it can't make a save fail.
 
 #### Database access: `db/pool.ts` (mysql2 + plain SQL, no ORM)
 ```ts
@@ -426,7 +428,7 @@ export const pool: mysql.Pool = (globalThis as any).__pool ??= mysql.createPool(
 });
 
 /** Runs fn on ONE connection inside a transaction; commits, or rolls back on error. */
-export async function withTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {
+export async function withTransaction<T>(pool: mysql.Pool, fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -434,7 +436,7 @@ export async function withTransaction<T>(fn: (conn: mysql.PoolConnection) => Pro
     await conn.commit();
     return result;
   } catch (err) {
-    await conn.rollback();
+    await conn.rollback().catch(() => conn.destroy());
     throw err;
   } finally {
     conn.release();
@@ -446,7 +448,7 @@ JSON columns come back already parsed (mysql2 does this by default).
 **Rules (code-review rejects if broken):**
 1. **Always use `?` placeholders**: `pool.execute('SELECT … WHERE key_hash = ?', [hash])`. **Never build SQL by concatenating strings** (SQL injection). For `IN (…)` lists, use `pool.query` with an array param, which mysql2 expands safely.
 2. **SQL lives only in `src/server/repositories/`.** Each method returns typed domain objects, never raw rows. Map column names (`snake_case`) to fields (`camelCase`) in the repository.
-3. **Anything that must happen on one connection** (multi-row saves, the rate-limit `LAST_INSERT_ID` read) goes through `withTransaction` or `pool.getConnection()`.
+3. **Anything that must happen on one connection** (multi-row saves, several rate limits) goes through `withTransaction`.
 4. **Every repository method has an integration test against real MySQL** (docker-compose). This catches column-name typos that a compiler can't, since there's no ORM.
 
 **Migrations:** [dbmate](https://github.com/amacneil/dbmate). Plain SQL files in `db/migrations/`, each with `-- migrate:up` / `-- migrate:down` sections. `npx dbmate up` applies new ones and records them in `schema_migrations`. A schema change is always a **new** file; never edit one that has already run anywhere. Seed data (`db/seed.sql`) is run once per environment, separately.
@@ -516,7 +518,7 @@ sequenceDiagram
     O-->>S: ProviderExecution[]
     S->>D: decide(executions, input)
     D-->>S: DecisionOutcome
-    S->>DB: save(...) in one transaction (failure is logged, not thrown)
+    S->>DB: complete(...) in one transaction (failure is logged, not thrown)
     S-->>R: VerificationResponse
     R-->>C: 200 { verificationId, decision, reasons, providers[] }
 ```
@@ -596,7 +598,7 @@ Phases and tasks use one numbering, the same as the task labels in each stub's `
 | 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator`, API key script (**done**) | 1 |
 | 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
-| 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests | 2c |
+| 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests (**done**) | 2c |
 | 4a | New flow server side: create / verify / sdk.js endpoints, `SdkScriptService` (§10) | Phase 3 |
 | 4b | Browser runtime (`UserVerifier.run`) and a test page | Phase 3 |
 | 4c | Env var renames and seed changes for the first release | Phase 3 |
@@ -617,7 +619,7 @@ Tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md). Points specific to this
 
 ## 10. Planned changes for the new verification flow
 
-Agreed 2026-12-23; not yet coded. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §8](DB-SCHEMA.md#8-planned-changes-agreed-2026-12-23-not-yet-migrated).
+Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; the endpoints are Phase 4. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional).
 
 ### 10.1 Routes
 
@@ -658,7 +660,7 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 | `VerifyRequest` (new; body of `POST /v1/verify`) | `{ verificationId: string; tokens: Record<string, Record<string, string>>; clientRetryCount: number }`. Strict; ~8 KB limit. |
 | `VerifyContext` | `token?: string` → `clientData?: Record<string, string>` (e.g. `{ sessionId }` or `{ token, pass }`). **Add** `panelistId`, `sampleId`, `uniqueId`. |
 | `NormalizedResult.verdict` | `'REAL' \| 'FAKE' \| 'OTHER'`; `undefined` = empty decision (check skipped). |
-| `VerificationRecord` | **Add** `status` (`PENDING` / `PROCESSING` / `COMPLETED` / `EXPIRED`) and `completedAt`; decision fields optional until COMPLETED. |
+| `VerificationRecord` | **Done in 3c.** **Add** `status` (`PENDING` / `PROCESSING` / `COMPLETED` / `EXPIRED`) and `completedAt`; decision fields optional until COMPLETED. |
 | `ClientAsset`, `ClientConfig` | **Removed** (done) |
 
 ### 10.4 Domain layer
@@ -670,15 +672,9 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 
 ### 10.5 Infrastructure
 
-**`VerificationRepository`**:
-```ts
-create(row: NewVerification): Promise<void>                                  // PENDING row
-claim(publicId: string): Promise<ClaimedVerification | 'NOT_FOUND' | 'EXPIRED' | 'ALREADY_USED'>   // single UPDATE … WHERE status = 'PENDING'
-complete(id: string, outcome: VerificationOutcome): Promise<void>            // ONE transaction: row + provider_results + raw responses
-findByPublicId(publicId: string, requesterId: number): Promise<VerificationRecord | null>
-```
+**`VerificationRepository`**: done in 3c (§4.4). `claim()` returns the saved input and requester, which `complete` needs.
 
-**`config/env.ts`**: provider variables renamed (**done in 3a/3b**) as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). Add `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) and `VERIFICATION_TTL_SECONDS` (default 900).
+**`config/env.ts`**: provider variables renamed (**done in 3a/3b**) as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). Add `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) and `VERIFICATION_TTL_SECONDS` (default 300).
 
 **`shared/errors.ts`**: add `ConflictError` (409).
 
@@ -689,5 +685,5 @@ findByPublicId(publicId: string, requesterId: number): Promise<VerificationRecor
 | 2a (checks) | **Done.** `VerdictCheck` implements `requireAllAllowedFlags` and `OTHER` |
 | 2b, 2c | None |
 | 3a, 3b (adapters) | Use `clientData`; RD uses v3 server-to-server search; each adapter adds its `browser-loader.ts` |
-| 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete`; new migration |
+| 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete` (**done**) |
 | 4a, 4b, 4c | New: the endpoints and `SdkScriptService` (4a), the browser runtime (4b), config and seed (4c) |

@@ -31,7 +31,7 @@ Open decisions, and decisions made recently with their outcome. Each entry says 
 
 1. The caller's **server** calls `POST /v1/verifications` with our API key and the inputs (market, project, panelist, sample, DFP score, expected country, geo lock). We save it as `PENDING` and return a `verificationId` and the script URL.
 2. The page includes `<script src="/v1/sdk.js?requester=…&market=…">`. The script is built from policy, contains only the loaders for the providers needed, and is cached at Azure Front Door.
-3. **Our script** collects the vendor tokens and calls `POST /v1/verify { verificationId, tokens }`. The id works once and expires in about 15 minutes. Our server calls the vendors server to server and saves the decision. The browser never sees the decision.
+3. **Our script** collects the vendor tokens and calls `POST /v1/verify { verificationId, tokens }`. The id works once and expires in about 5 minutes. Our server calls the vendors server to server and saves the decision. The browser never sees the decision.
 4. The caller's **server** reads the decision with `GET /v1/verifications/:id` (our API key).
 
 Why this design:
@@ -121,6 +121,6 @@ From [RD-VERISOUL-REFERENCE.md §9](RD-VERISOUL-REFERENCE.md#9-what-this-means-f
 
 **Decided 2026-12-28.** Each requester has its own Verisoul and RD keys, stored in **Azure Key Vault**: one secret per provider and requester. Details in [DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration).
 
-- **Rate limits stay shared:** the 250,000 per day for Verisoul is the total across all requesters.
+- **Rate limits stay shared:** the 250,000 per day for Verisoul is the total across all requesters. We stop at 240,000, because a retry is a second call but is counted once. Our day starts at 00:00 UTC; **ask Verisoul when theirs resets**.
 - **Not chosen:** one env variable per requester (every new requester needs a deploy), and encrypted keys in our database.
 - **To check with the vendors, if it matters:** with separate accounts, a vendor may not recognise the same person across two requesters.

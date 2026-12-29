@@ -7,7 +7,7 @@ import { Orchestrator } from '../domain/orchestrator/orchestrator';
 import { FakeVerifier } from '../domain/providers/fake/fake-verifier';
 import { VerifierRegistry } from '../domain/verifier/verifier-registry';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
-import type { ProviderPlan, VerificationInput, VerificationRecordToSave } from '../domain/types';
+import type { CompletedVerification, ProviderPlan, NewVerification, VerificationInput } from '../domain/types';
 import { FakeClock } from '../shared/clock';
 import { silentLogger } from '../logging/logger';
 import { aPlan, aPolicy, aRequester, anInput } from '../testing/builders';
@@ -33,12 +33,14 @@ function setup(opts: {
   plans: ProviderPlan[];
   verifiers: FakeVerifier[];
   rateLimitAllows?: boolean;
-  saveFails?: boolean;
+  createFails?: boolean;
+  completeFails?: boolean;
   noKeysFor?: string;
 }) {
   const registry = new VerifierRegistry();
   opts.verifiers.forEach((v) => registry.register(v));
-  const saved: VerificationRecordToSave[] = [];
+  const created: NewVerification[] = [];
+  const saved: CompletedVerification[] = [];
   const rateLimiter: RateLimiter = {
     tryConsume: vi.fn(async () => opts.rateLimitAllows ?? true),
     isOver: vi.fn(async () => false),
@@ -50,9 +52,15 @@ function setup(opts: {
     orchestrator: new Orchestrator(registry, silentLogger),
     engine: new DecisionEngine({ ...defaultChecks, SCORE: minScoreCheck }),
     repo: {
-      save: vi.fn(async (r: VerificationRecordToSave) => {
-        if (opts.saveFails) throw new Error('db down');
-        saved.push(r);
+      create: vi.fn(async (row: NewVerification) => {
+        if (opts.createFails) throw new Error('db down');
+        created.push(row);
+      }),
+      claim: vi.fn(async () => ({ id: '42', requester: aRequester(), input: created[0]!.input })),
+      complete: vi.fn(async (id: string, row: CompletedVerification) => {
+        expect(id).toBe('42');
+        if (opts.completeFails) throw new Error('db down');
+        saved.push(row);
       }),
       findByPublicId: vi.fn(async () => null),
     },
@@ -60,13 +68,13 @@ function setup(opts: {
     clock: new FakeClock(),
     log: silentLogger,
   });
-  return { service, saved, rateLimiter };
+  return { service, created, saved, rateLimiter };
 }
 
 describe('VerificationService (pipeline wiring)', () => {
   it('returns VALID when the ENFORCE provider passes, and saves the request', async () => {
     const verisoul = new FakeVerifier('verisoul', { score: 80, country: 'IN' });
-    const { service, saved } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [verisoul] });
+    const { service, created, saved } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [verisoul] });
 
     const res = await service.verify(aRequester(), anInput());
 
@@ -77,7 +85,16 @@ describe('VerificationService (pipeline wiring)', () => {
       country: 'IN',
       providers: [{ provider: 'verisoul', mode: 'ENFORCE', status: 'OK', decision: 'VALID', score: 80 }],
     });
-    expect(saved).toHaveLength(1);
+    expect(created).toEqual([
+      {
+        publicId: '01TESTULID0000000000000000',
+        requesterId: 1,
+        input: { market: 'IN', platform: 'WEB', geoLock: false }, // no tokens, ip or user agent
+        createdAt: new Date('2026-01-01T00:00:00Z'),
+        expiresAt: new Date('2026-01-01T00:05:00Z'),
+      },
+    ]);
+    expect(saved).toMatchObject([{ outcome: { decision: 'VALID' }, policySnapshot: [{ provider: 'verisoul' }] }]);
     expect(verisoul.calls[0]?.ctx.clientData).toEqual({ sessionId: 'ses-v' });
     expect(verisoul.calls[0]?.ctx).toMatchObject({ requesterCode: 'TPSWEB', credentials: { key: 'verisoul-TPSWEB' } });
   });
@@ -183,11 +200,11 @@ describe('VerificationService (pipeline wiring)', () => {
     expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
   });
 
-  it('still returns the decision when saving fails', async () => {
+  it.each([{ createFails: true }, { completeFails: true }])('still returns the decision when saving fails: %o', async (failure) => {
     const { service } = setup({
       plans: [aPlan({ checks: minScore(60) })],
       verifiers: [new FakeVerifier('verisoul', { score: 52 })],
-      saveFails: true,
+      ...failure,
     });
 
     const res = await service.verify(aRequester(), anInput());

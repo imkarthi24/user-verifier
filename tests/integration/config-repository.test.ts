@@ -144,7 +144,6 @@ describe('ConfigRepository', () => {
 
     const resolved = await policy.resolve({ id: requesterId, code: 'IT_REQ', flow: 'SURVEY', allowedOrigins: [] }, 'QX');
 
-    expect(resolved.countryId).toBe(zz);
     expect(resolved.plans).toMatchObject([
       { code: 'it_p', mode: 'ENFORCE', checks: [{ type: 'SCORE', params: { direction: 'AT_LEAST', cap: 75 } }] },
     ]);

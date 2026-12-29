@@ -26,9 +26,8 @@ export function aPlan(overrides: Partial<ProviderPlan> = {}): ProviderPlan {
   };
 }
 
-export function aPolicy(plans: ProviderPlan[], countryId = 1): ResolvedPolicy {
+export function aPolicy(plans: ProviderPlan[]): ResolvedPolicy {
   return {
-    countryId,
     plans,
     snapshot: plans.map((p) => ({ provider: p.code, mode: p.mode, version: p.policyVersion })),
   };

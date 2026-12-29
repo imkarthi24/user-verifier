@@ -16,7 +16,6 @@ export const VerificationRequestSchema = z
     panelistId: z.number().int().positive().optional(),
     sampleId: z.number().int().positive().optional(),
     uniqueId: z.string().min(1).max(64).optional(),
-    respondentId: z.string().min(1).max(64).optional(),
     requestType: z.string().min(1).max(32).optional(),
     dfpScore: z.number().min(0).max(100).optional(),
     expectedCountry: iso2.optional(),

@@ -26,11 +26,14 @@ export interface VerificationServiceDeps {
   rateLimiter: RateLimiter;
   orchestrator: Pick<Orchestrator, 'run'>;
   engine: Pick<DecisionEngine, 'decide'>;
-  repo: Pick<VerificationRepository, 'save' | 'findByPublicId'>;
+  repo: Pick<VerificationRepository, 'create' | 'claim' | 'complete' | 'findByPublicId'>;
   ids: IdGenerator;
   clock: Clock;
   log: Logger;
 }
+
+/** How long a verification can be used after it was created. */
+const TTL_MS = 5 * 60_000;
 
 /**
  * Runs one verification, step by step. Spec: docs/CLASS-ARCHITECTURE.md §4.2.
@@ -49,20 +52,23 @@ export class VerificationService {
     // 1. Which providers run here, and how
     const policy = await this.deps.policy.resolve(requester, input.market);
 
-    // 2. Gate: which providers to call, which to skip
+    // 2. Save it as PENDING and claim it. Two separate requests once 4a splits this method.
+    const rowId = await this.open(publicId, requester, input, createdAt, log);
+
+    // 3. Gate: which providers to call, which to skip
     const { skipped, callable, credentials } = await this.fetchPlans(policy.plans, requester, input.tokens, log);
 
-    // 3. Call the rest in parallel
+    // 4. Call the rest in parallel
     const called = await this.deps.orchestrator.run(callable, (plan) => ({
       ...contextFor(plan, publicId, input),
       requesterCode: requester.code,
       credentials: credentials.get(plan.code)!,
     }));
 
-    // 4. Decide (keep policy order so responses are stable)
+    // 5. Decide (keep policy order so responses are stable)
     const order = new Map(policy.plans.map((p, i) => [p.code, i]));
     const executions = [...called, ...skipped].sort((a, b) => order.get(a.plan.code)! - order.get(b.plan.code)!);
-    
+
     const outcome = this.deps.engine.decide(executions, {
       dfpScore: input.dfpScore,
       expectedCountry: input.expectedCountry,
@@ -70,20 +76,13 @@ export class VerificationService {
     });
     const latencyMs = clock.nowMs() - startedMs;
 
-    // 5. Save. A DB failure must not block the respondent: log it and still answer.
-    try {
-      await this.deps.repo.save({
-        publicId,
-        requester,
-        countryId: policy.countryId,
-        input,
-        outcome,
-        policySnapshot: policy.snapshot,
-        latencyMs,
-        createdAt,
-      });
-    } catch (err) {
-      log.error({ err }, 'failed to save verification; returning the decision anyway');
+    // 6. Save the result. A DB failure must not block the respondent: log it and still answer.
+    if (rowId) {
+      try {
+        await this.deps.repo.complete(rowId, { outcome, policySnapshot: policy.snapshot, latencyMs, completedAt: clock.now() });
+      } catch (err) {
+        log.error({ err }, 'failed to save the result; returning the decision anyway');
+      }
     }
 
     log.info(
@@ -94,7 +93,28 @@ export class VerificationService {
   }
 
   async getById(publicId: string, requester: Requester): Promise<VerificationRecord | null> {
-    return this.deps.repo.findByPublicId(publicId, requester.id);
+    return this.deps.repo.findByPublicId(publicId, requester.id, this.deps.clock.now());
+  }
+
+  /** The claimed row's id, or undefined when it can't be saved: the verification then runs without a record. */
+  private async open(
+    publicId: string,
+    requester: Requester,
+    { tokens: _tokens, ip, userAgent, retryCount, ...callerInput }: VerificationInput,
+    createdAt: Date,
+    log: Logger,
+  ): Promise<string | undefined> {
+    const { repo, clock } = this.deps;
+    try {
+      const expiresAt = new Date(createdAt.getTime() + TTL_MS);
+      await repo.create({ publicId, requesterId: requester.id, input: callerInput, createdAt, expiresAt });
+      const claim = await repo.claim(publicId, { ip, userAgent, retryCount }, clock.now());
+      if (typeof claim === 'string') throw new Error(`A new verification could not be claimed: ${claim}`);
+      return claim.id;
+    } catch (err) {
+      log.error({ err }, 'failed to save the verification; continuing without a record');
+      return undefined;
+    }
   }
 
   /**

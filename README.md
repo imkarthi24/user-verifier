@@ -58,13 +58,7 @@ Lint enforces the architecture rules: nothing in `src/server` imports `next`; on
 
 ## What's done and what's open
 
-Build step 1 (skeleton) is done: contracts, wiring, `VerificationService`, `Orchestrator`, `DecisionEngine` (combining rules), `VerifierRegistry`, `FakeVerifier`, routes, error handling, startup checks. `verification-service.test.ts` runs the whole pipeline end to end with fakes.
-
-Everything else is a stub that throws `NotImplementedError` naming its task (2a, 2b, … as in [docs/WORK-PLAN.md](docs/WORK-PLAN.md)); the API returns **501** for those. List them with:
-
-```bash
-grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
-```
+Phases 1 and 2 and the rate limiter and storage (3c) are done: `POST /v1/verify` runs the whole pipeline and saves the result, and `GET /v1/verifications/:id` returns it. Research Defender still has to be confirmed with real responses. Next is the new verification flow (Phase 4).
 
 The phases still to build, and when each one is finished, are in [docs/WORK-PLAN.md](docs/WORK-PLAN.md).
 

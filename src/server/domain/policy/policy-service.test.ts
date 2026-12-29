@@ -73,7 +73,6 @@ describe('PolicyService.resolve', () => {
     ];
 
     expect(await service.resolve(requester, 'IN')).toEqual({
-      countryId: countries.IN!.id,
       plans: [
         {
           providerId: VERISOUL,
@@ -123,7 +122,6 @@ describe('PolicyService.resolve', () => {
     it('ZZ applies when the market has no row of its own', async () => {
       policies = [zz, own];
       const policy = await service.resolve(requester, 'US');
-      expect(policy.countryId).toBe(countries.US!.id);
       expect(policy.plans).toMatchObject([{ mode: 'SHADOW' }]);
     });
   });
@@ -138,7 +136,6 @@ describe('PolicyService.resolve', () => {
   it('a market we do not have uses the ZZ policies, and is logged', async () => {
     policies = [aRow({ mode: 'ENFORCE' })];
     const policy = await service.resolve(requester, 'BR');
-    expect(policy.countryId).toBe(countries.ZZ!.id);
     expect(policy.plans).toMatchObject([{ code: 'verisoul', mode: 'ENFORCE' }]);
     expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({ market: 'BR' }), expect.any(String));
   });
@@ -149,7 +146,7 @@ describe('PolicyService.resolve', () => {
 
   it('no policy rows → nothing to run', async () => {
     policies = [];
-    expect(await service.resolve(requester, 'IN')).toEqual({ countryId: countries.IN!.id, plans: [], snapshot: [] });
+    expect(await service.resolve(requester, 'IN')).toEqual({ plans: [], snapshot: [] });
   });
 
   it('leaves out an inactive provider completely', async () => {

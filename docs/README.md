@@ -71,7 +71,7 @@ flowchart LR
   "dfpScore": 29, "expectedCountry": "US", "geoLock": true
 }
 ```
-We check the key (**401**), validate the body and the market (**400**), save the row as `PENDING` (valid ~15 min) and return `{ verificationId, expiresAt, sdkUrl }`.
+We check the key (**401**), validate the body and the market (**400**), save the row as `PENDING` (valid ~5 min) and return `{ verificationId, expiresAt, sdkUrl }`.
 
 **2. The page** includes `<script src="{sdkUrl}">` and calls `UserVerifier.run({ verificationId, onDone })`. The script (cached at Front Door per requester and market) loads the vendor SDKs, collects their tokens and calls `POST /v1/verify { verificationId, tokens }`. It always calls `onDone()` once, even on errors.
 
@@ -195,13 +195,13 @@ Full details in [DB-SCHEMA.md](DB-SCHEMA.md).
 
 ## 6. The plan
 
-The base setup is done. It is a working pipeline with fakes. Everything left is a stub that throws `NotImplementedError` naming its task (2a, 2b, …), and the API returns **501** for those. Phases and tasks share one numbering; details and finish criteria are in [WORK-PLAN.md](WORK-PLAN.md).
+The service runs end to end and saves its results. Phases and tasks share one numbering; details and finish criteria are in [WORK-PLAN.md](WORK-PLAN.md).
 
 | Phase | What | Tasks | Status |
 |---|---|---|---|
 | 1 | Skeleton: types, wiring, pipeline with fakes, routes, database | 1 | Done |
 | 2 | Core logic that needs no vendor | 2a checks · 2b calling a vendor safely · 2c config, policy, auth | Done |
-| 3 | Real vendors and storage | 3a Verisoul · 3b RD · 3c rate limiter, storage | Needs sandbox access |
+| 3 | Real vendors and storage | 3a Verisoul · 3b RD · 3c rate limiter, storage | 3c done; RD still to be confirmed |
 | 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | Designed, waiting for review |
 | 5 | Live on Azure, tested end to end | 5a Azure setup · 5b end-to-end tests · 5c ops scripts, runbook | |
 | 6 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 6 | |
@@ -209,7 +209,7 @@ The base setup is done. It is a working pipeline with fakes. Everything left is 
 
 ### Picking up a piece of work
 
-1. Find your task's stubs: `grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts`.
+1. Read your task in [WORK-PLAN.md](WORK-PLAN.md): what to build, which files, and when it is done.
 2. Read that class's section in [CLASS-ARCHITECTURE.md §4](CLASS-ARCHITECTURE.md). It lists the API, the rules and what to test.
 3. Turn the matching `it.todo` tests into real tests, then implement until they pass.
 4. Run `npm run check` (typecheck, lint, tests) before opening a PR.
