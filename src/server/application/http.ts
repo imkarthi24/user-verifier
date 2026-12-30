@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { getRootLogger } from '../logging/pino-logger';
-import { isApiError, isNotImplementedError, PayloadTooLargeError, ValidationError } from '../shared/errors';
+import { isApiError, PayloadTooLargeError, ValidationError } from '../shared/errors';
 
 /**
  * Framework-agnostic HTTP helpers (standard Request/Response only, no Next.js imports).
@@ -32,9 +32,6 @@ function toErrorResponse(err: unknown, requestId: string, req: Request): Respons
   if (err instanceof z.ZodError) {
     const details = err.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
     return errorJson(400, 'VALIDATION_ERROR', 'Request validation failed', details);
-  }
-  if (isNotImplementedError(err)) {
-    return errorJson(501, 'NOT_IMPLEMENTED', err.message);
   }
   // Unexpected: log everything, return nothing internal (no stack traces in responses).
   getRootLogger().error({ err, requestId, method: req.method, url: req.url }, 'unhandled error');

@@ -3,15 +3,10 @@
  * (the instrumentation bundle and the route bundles are compiled separately, and dev hot reload
  * re-creates modules). Each copy has its own classes, so `err instanceof ApiError` can be false
  * for our own errors, and a 401 would turn into a 500.
- * Symbol.for() returns the same symbol in every copy, so the is*() checks below always work.
- * Always use isApiError() / isNotImplementedError(), never instanceof, to recognise these errors.
+ * Symbol.for() returns the same symbol in every copy, so isApiError() below always works.
+ * Always use isApiError(), never instanceof, to recognise these errors.
  */
 const API_ERROR = Symbol.for('verification-service.ApiError');
-const NOT_IMPLEMENTED = Symbol.for('verification-service.NotImplementedError');
-
-function hasMarker(err: unknown, marker: symbol): boolean {
-  return typeof err === 'object' && err !== null && (err as Record<symbol, unknown>)[marker] === true;
-}
 
 /** Errors that map to an HTTP status. Thrown by the application layer, mapped by withErrorHandling(). */
 export abstract class ApiError extends Error {
@@ -59,24 +54,6 @@ export class NotFoundError extends ApiError {
   readonly code = 'NOT_FOUND';
 }
 
-/**
- * Placeholder for skeleton code. Each one names its build step (docs/CLASS-ARCHITECTURE.md §8).
- * Find open work with:  grep -rn "NotImplementedError(" src
- * The HTTP layer maps it to 501 so a half-built endpoint is obvious.
- */
-export class NotImplementedError extends Error {
-  readonly [NOT_IMPLEMENTED] = true;
-
-  constructor(what: string, buildStep: string) {
-    super(`${what} is not implemented yet (build step ${buildStep}, see docs/CLASS-ARCHITECTURE.md §8)`);
-    this.name = 'NotImplementedError';
-  }
-}
-
 export function isApiError(err: unknown): err is ApiError {
-  return hasMarker(err, API_ERROR);
-}
-
-export function isNotImplementedError(err: unknown): err is NotImplementedError {
-  return hasMarker(err, NOT_IMPLEMENTED);
+  return typeof err === 'object' && err !== null && (err as Record<symbol, unknown>)[API_ERROR] === true;
 }
