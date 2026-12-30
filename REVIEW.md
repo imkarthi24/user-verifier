@@ -5,6 +5,8 @@ Reviewed: everything under `src/`, `db/`, `scripts/`, `tests/`, the config files
 
 There is no `CLAUDE.md` (only `AGENTS.md`), no payments and no background jobs in this project, so those parts of the brief don't apply.
 
+> **Status:** everything in A, B and C is done on the branch `review-fixes`. D and E are still open. File links below point to where things were at `9a75ca5`; some have since moved or gone.
+
 ## Baseline
 
 | Check | Result |

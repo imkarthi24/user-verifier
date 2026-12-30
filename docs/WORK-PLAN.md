@@ -7,10 +7,6 @@ What has been built, what is left, and in what order.
 - The work is split into **7 phases**, done in order. (Phase 5 needs only 2c, so it doesn't wait for open vendor questions in Phase 3.)
 - Each phase has one or more **tasks**, labelled with the phase number and a letter: **2a, 2b, 2c**, and so on.
 - **Tasks in the same phase can be built at the same time** by different people. They touch different files. (Exception: Phase 5 is built in order: 5a, 5b, 5c; 5d any time after 5a.)
-- **The same labels are used in the code.** Every unfinished method throws `NotImplementedError('<what>', '<task>')`, for example `NotImplementedError('CircuitBreaker.canCall', '2b')`. To list everything still open:
-  ```bash
-  grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
-  ```
 - Each task says **what to build**, **which files**, and **when it is done**.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [ADMIN-UI.md](ADMIN-UI.md) (admin screens) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
@@ -68,8 +64,6 @@ What's in place:
 - `container.ts` wiring, startup checks, env validation, mysql2 pool, pino logger, lint rules.
 - Database: the migration and seed run against MySQL 8.4 in Docker (`docker compose up -d`, `npm run db:up`, `npm run db:seed`); the app starts against it and `/health` returns 200.
 
-`npm run check` passes; the remaining tests are `it.todo`, waiting for the tasks below.
-
 ---
 
 ## Phase 2: Core logic
@@ -81,8 +75,8 @@ What's in place:
 
 **Build:**
 - `run()` for `ScoreCheck`, `CountryCheck`, `DuplicateCheck`, `VerdictCheck`. Rules: [CLASS-ARCHITECTURE.md §4.3](CLASS-ARCHITECTURE.md) (the "Check" table).
-- For the first release, `VerdictCheck` also needs the `requireAllAllowedFlags` option and must fail an `OTHER` verdict ([CLASS-ARCHITECTURE.md §10.4](CLASS-ARCHITECTURE.md#104-domain-layer)).
-- Replace the `it.todo` entries with table-driven tests.
+- For the first release, `VerdictCheck` also needs the `requireAllAllowedFlags` option and must fail an `OTHER` verdict.
+- Table-driven tests for every rule.
 
 **Files:** `src/server/domain/decision/checks/*-check.ts`, `checks/checks.test.ts`, `decision/decision-engine.test.ts`
 
@@ -175,7 +169,7 @@ This is the most important test suite in the project: a wrong check either block
 ## Phase 4: The new verification flow
 
 **Goal:** a caller's server creates a verification, the page runs our script, the script calls `/v1/verify`, and the caller's server reads the decision.
-**Needs first:** Phase 3. Design: [CLIENT-SDK.md](CLIENT-SDK.md); class changes: [CLASS-ARCHITECTURE.md §10](CLASS-ARCHITECTURE.md#10-planned-changes-for-the-new-verification-flow). Tasks 4a and 4b can be built at the same time; 4c is small and goes with either.
+**Needs first:** Phase 3. Design: [CLIENT-SDK.md](CLIENT-SDK.md); classes: [CLASS-ARCHITECTURE.md §4](CLASS-ARCHITECTURE.md#4-classes). Tasks 4a and 4b can be built at the same time; 4c is small and goes with either.
 
 ### 4a: Server endpoints (done)
 
@@ -187,7 +181,7 @@ This is the most important test suite in the project: a wrong check either block
   - **Survey:** `market`, `projectId`, `panelistId`, `uniqueId`. A missing `dfpScore` is logged as a warning, because RD's score check is then skipped.
   - **Registration:** `market`, `uniqueId`. The Verisoul adapter then uses `uniqueId` as the account id.
 
-**Files:** `src/app/api/v1/verifications/route.ts`, `src/app/api/v1/verify/route.ts`, `application/verification-service.ts`, `application/http.ts`, `application/schemas.ts`, `domain/types.ts`
+**Files:** `src/app/v1/verifications/route.ts`, `src/app/v1/verify/route.ts`, `application/verification-service.ts`, `application/http.ts`, `application/schemas.ts`, `domain/types.ts`
 
 **Done when:**
 - A verification id works once: a second `/v1/verify` gets 409; an expired or unknown id gets 404, without any vendor call.
@@ -196,11 +190,11 @@ This is the most important test suite in the project: a wrong check either block
 ### 4b: `sdk.js` and the browser script (done)
 
 **Build:**
-- `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService` ([CLASS-ARCHITECTURE.md §10.2](CLASS-ARCHITECTURE.md#102-application-layer)).
+- `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService` ([CLASS-ARCHITECTURE.md §4.2](CLASS-ARCHITECTURE.md#42-application-layer-srcserverapplication)).
 - The browser runtime: `UserVerifier.run({ verificationId, onDone })`; runs the provider loaders in parallel with time limits; posts the tokens to `/v1/verify`; calls `onDone` exactly once.
 - A local test page that acts as a caller: create → page → `onDone` → read the result.
 
-**Files:** `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/sdk-script-service.ts`, `src/server/sdk/` (runtime source), the test page `scripts/sdk-test-page.mjs`
+**Files:** `src/app/v1/sdk.js/route.ts`, `application/sdk-script-service.ts`, `src/server/sdk/` (runtime source), the test page `scripts/sdk-test-page.mjs`
 
 **Done when:**
 - `sdk.js` contains only the providers the policy enables, no secrets, and is valid JavaScript even for an unknown requester or market.

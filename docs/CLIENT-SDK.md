@@ -296,7 +296,7 @@ Match today's behaviour exactly, so SHADOW comparisons are like-for-like (see [R
 ## 10. Integration checklist for a calling app
 
 1. Store our API key in Key Vault / app settings; give us the server's outbound IPs (for the optional WAF rule).
-2. In the validation page's **server code**: `POST /v1/verifications` → put `verificationId` and `sdkUrl` in the page. On error, skip verification (VALID).
+2. In the validation page's **server code**: `POST /v1/verifications` → put `verificationId` and `sdkUrl` in the page. **Set your own timeout on this call and on the one in step 4 (5 s is plenty).** On an error or a timeout, skip verification (VALID).
 3. In the page: the snippet in §6.1, posting back on `onDone()` or after the safety-net timeout.
 4. On postback, in **server code**: `GET /v1/verifications/:id` → `COMPLETED` → use `decision` (and `country` for geo lock); anything else → VALID.
 5. Keep: trigger conditions, session keys, routing, status updates, termination, geo compare.

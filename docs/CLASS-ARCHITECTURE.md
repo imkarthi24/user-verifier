@@ -1,9 +1,9 @@
 # VerificationService: Class Architecture
 
-Status: **draft for review**. Based on: Detailed Design §3 (class diagram), plus [DB-SCHEMA.md](DB-SCHEMA.md) v1.0.
+Based on: Detailed Design §3 (class diagram), plus [DB-SCHEMA.md](DB-SCHEMA.md) v1.0.
 Language: TypeScript (strict). Runtime: Next.js App Router, Node runtime, long-running process (not serverless).
 
-> **The verification flow changed on 2026-12-23** ([CLIENT-SDK.md](CLIENT-SDK.md)): the caller's server creates a verification, our browser script calls `/v1/verify`, and the caller's server reads the result. Sections 1–9 still describe the **code as it is today**. The class-by-class changes are in **[§10](#10-planned-changes-for-the-new-verification-flow)** and are made when coding resumes. The core pipeline (policy → gates → orchestrator → decision engine → save) does not change.
+This document describes the code as it is. The verification flow itself (the caller's server creates a verification, our browser script calls `/v1/verify`, the caller's server reads the result) is in [CLIENT-SDK.md](CLIENT-SDK.md).
 
 ---
 
@@ -11,10 +11,10 @@ Language: TypeScript (strict). Runtime: Next.js App Router, Node runtime, long-r
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ HTTP       src/app/api/**             VerificationRoute                    │  thin: parse → call → map to HTTP
+│ HTTP       src/app/v1/**, health      VerificationRoute                    │  thin: parse → call → map to HTTP
 ├──────────────────────────────────────────────────────────────────────────┤
 │ Application src/server/application/   VerificationService,                 │  runs the steps in order
-│                                       ApiKeyAuthenticator
+│                                       ApiKeyAuthenticator, SdkScriptService │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ Domain     src/server/domain/         PolicyService, RateLimiter,          │  business rules
 │                                       Orchestrator, VerifierRegistry,      │
@@ -45,10 +45,10 @@ Language: TypeScript (strict). Runtime: Next.js App Router, Node runtime, long-r
 classDiagram
     direction TB
 
-    class VerificationRoute { <<route>> POST /v1/verify; GET /v1/verifications/:id }
+    class VerificationRoute { <<route>> POST /v1/verifications; POST /v1/verify; GET /v1/verifications/:id }
 
     class ApiKeyAuthenticator { +authenticate(authHeader) Requester }
-    class VerificationService { +verify(requester, input) VerificationResponse; +getById(publicId) VerificationRecord }
+    class VerificationService { +create(requester, input) CreatedVerification; +complete(request, client); +getById(publicId, requester) VerificationRecord }
 
     class PolicyService { +resolve(requester, market) ResolvedPolicy }
     class RateLimiter { <<interface>> +tryConsume(limits) bool }
@@ -108,7 +108,7 @@ classDiagram
 
 ## 3. Shared types (`src/server/domain/types.ts`)
 
-These are the contracts every class codes against. This file was written first (task 1); change it only through review, since every class depends on it.
+These are the contracts every class codes against. Change this file only through review, since every class depends on it.
 
 ```ts
 export type Flow = 'SURVEY' | 'REGISTRATION';
@@ -140,7 +140,7 @@ export interface VerifyRequest {
 /** One provider's effective config for this request: output of PolicyService */
 export interface ProviderPlan {
   providerId: number; code: string; mode: Exclude<Mode, 'OFF'>;
-  timeoutMs: number; maxRetries: number; onError: Decision;
+  timeoutMs: number; maxRetries: number;
   checks: CheckConfig[];                // from the policy, in order, params already validated
   rateLimits: RateLimitConfig[];        // empty = no limit
   policyVersion: number;
@@ -155,7 +155,8 @@ export interface ResolvedPolicy {
 
 /** What an adapter receives */
 export interface VerifyContext {
-  publicId: string; clientData?: Record<string, string>; ip?: string; userAgent?: string;
+  requesterCode: string; credentials: Credentials;      // this requester's vendor keys: secret
+  clientData?: Record<string, string>;                  // what this provider's browser loader returned
   expectedCountry?: string; projectId?: number; campaignId?: number;
   panelistId?: number; sampleId?: number; uniqueId?: string;
 }
@@ -168,7 +169,7 @@ export interface NormalizedResult {
   score?: number;            // 0–100
   country?: string;          // ISO-2; undefined = unknown (adapters map 'WW'/'' to undefined)
   isDuplicate?: boolean;
-  verdict?: 'REAL' | 'FAKE';
+  verdict?: 'REAL' | 'FAKE' | 'OTHER';   // OTHER = a value the adapter didn't recognise
   flags: string[];
   httpStatus?: number; attemptCount: number; latencyMs: number; errorMessage?: string;
   raw?: { request?: unknown; response?: unknown };   // secrets stripped
@@ -189,12 +190,15 @@ export interface DecisionOutcome { decision: Decision; reasons: string[]; provid
 
 Each entry lists the class's purpose, its public API, what it depends on, the rules it must follow, and what to test.
 
-### 4.1 HTTP layer: `src/app/api/v1/**`
+### 4.1 HTTP layer: `src/app/v1/**` and `src/app/health`
 
 #### `VerificationRoute`: `verifications/route.ts` (POST), `verify/route.ts` (POST), `verifications/[id]/route.ts` (GET)
 - **POST /verifications:** authenticate → zod-parse the body for the requester's flow → `verificationService.create(requester, input)` → `201`.
 - **POST /verify** (browser, no API key, any origin): zod-parse → `verificationService.complete(request, clientInfo(req))` → `200 { status: 'COMPLETED' }`. **Never the decision.**
 - **GET /:id:** authenticate → `verificationService.getById(publicId, requester)` → `200` or `404`. A requester can only read its own results.
+- **GET /v1/sdk.js** (`sdk.js/route.ts`, public) → `sdkScriptService.getScript(requester, market)` → JavaScript.
+- **GET /health** (`health/route.ts`): `200`, or `503` when the database doesn't answer within 2 s. The cause is logged, not returned.
+- The visitor's IP is read from `X-Azure-ClientIP` by `clientInfo()` in `application/http.ts`, trusted only because App Service accepts traffic from our Front Door alone.
 - Every route file sets `export const runtime = 'nodejs'` and `export const dynamic = 'force-dynamic'`.
 - Every route is wrapped in `withErrorHandling()`, which maps `ApiError` subclasses to HTTP codes. Anything unexpected becomes a `500` with a request id. **Error bodies never include stack traces.**
 - Each route is at most about 20 lines. Business logic in a route is a code-review reject.
@@ -234,6 +238,14 @@ getById(publicId: string, requester: Requester): Promise<VerificationRecord | nu
 - **It never throws because of a provider.**
 - **Test** with fakes for every dependency: the call order; skipped providers are not called; an unusable id calls no vendor; nothing is returned to the browser.
 
+#### `SdkScriptService`: builds `GET /v1/sdk.js`
+```ts
+constructor(deps: { configRepo, policy, credentials, registry, publicBaseUrl, clock, log })
+getScript(requesterCode: string, market: string): Promise<{ source: string; etag: string; cacheable: boolean }>
+```
+- The runtime (`src/server/sdk/runtime.ts`) + `registry.get(code).browserLoader(credentials)` for each ENFORCE / SHADOW provider this requester has vendor keys for. A provider over its rate limit stays in, so that its result is recorded as `RATE_LIMITED`, not `NO_TOKEN`.
+- In-memory cache per requester + market (30 s), one rebuild at a time. A build gets 3 s; when it fails, the last good script is used. With none, or for an unknown requester or market, the script has no providers: **never a broken script**. One built during a failure has `cacheable: false`.
+
 ### 4.3 Domain layer: `src/server/domain/`
 
 #### `PolicyService`: `policy/policy-service.ts`
@@ -243,7 +255,7 @@ resolve(requester: Requester, market: string): Promise<ResolvedPolicy>   // thro
 ```
 - Cache key `${requester.id}:${market}`, with a TTL of 30 s.
 - Loads the policy rows for `[market, 'ZZ']`. **For each provider, the market row beats the ZZ row.** Providers with no row are OFF. Inactive providers are removed.
-- Attaches each provider's settings (timeout, retries, onError) and its rate limits, plus the **checks from the policy row** (`policies.checks`). The list's shape is validated first, then each check's params with its `paramsSchema`. **An empty list, an unknown type or invalid params is a config bug:** log at ERROR level, drop the provider from the plans, and treat it as OFF. Never guess the params.
+- Attaches each provider's settings (timeout, retries) and its rate limits, plus the **checks from the policy row** (`policies.checks`). The list's shape is validated first, then each check's params with its `paramsSchema`. **An empty list, an unknown type or invalid params is a config bug:** log at ERROR level, drop the provider from the plans, and treat it as OFF. Never guess the params.
 - `snapshot` includes OFF providers, so the stored request shows the full picture.
 - A market that isn't in `countries` uses the `ZZ` policies and is logged as a warning. A deactivated market throws `UnknownMarketError` (400).
 - **Test:** market overrides ZZ; ZZ fallback; no rows → nothing to run; invalid params → provider dropped; cache hit and expiry (fake clock).
@@ -355,7 +367,7 @@ constructor(checks: CheckMap)             // Readonly<Record<CheckType, Check>>:
 decide(executions: ProviderExecution[], input: CheckInput): DecisionOutcome
 ```
 For each provider:
-- `status !== 'OK'` → **no checks run**; `decision = plan.onError` (VALID = fail-open); reason `"<code>:<STATUS>"`, kept for information only.
+- `status !== 'OK'` → **no checks run**; `decision = VALID` (fail-open, always); reason `"<code>:<STATUS>"`, kept for information only.
 - `status === 'OK'` → run `plan.checks` in order. Any check that is not skipped and doesn't pass → `INVALID`. The reasons are the failed checks, e.g. `"verisoul:SCORE_BELOW_THRESHOLD"`.
 
 **Final answer:** `INVALID` if **any ENFORCE** provider is INVALID. The top-level `reasons` contain only ENFORCE providers' reasons; SHADOW reasons stay on their provider entry. `resolvedCountry` = the first ENFORCE provider's country, if there is one.
@@ -398,7 +410,7 @@ A new check means one new class, one line in `defaultChecks`, and one value adde
 ```ts
 findApiKey(keyHash: string): Promise<{ key: ApiKeyRow; requester: Requester } | null>
 findRequesterByCode(code: string): Promise<Requester | null>
-findCountry(iso: string): Promise<{ id: number; isActive: boolean } | null>
+findCountry(iso: string): Promise<{ isActive: boolean } | null>
 loadPolicyRows(requesterId: number, isoCodes: string[]): Promise<PolicyRow[]>   // with their checks, joined with providers
 loadRateLimits(providerIds: number[]): Promise<RateLimitRow[]>
 activeProviderCodes(): Promise<string[]>
@@ -458,7 +470,7 @@ JSON columns come back already parsed (mysql2 does this by default).
 3. **Anything that must happen on one connection** (multi-row saves, several rate limits) goes through `withTransaction`.
 4. **Every repository method has an integration test against real MySQL** (docker-compose). This catches column-name typos that a compiler can't, since there's no ORM.
 
-**Migrations:** [dbmate](https://github.com/amacneil/dbmate). Plain SQL files in `db/migrations/`, each with `-- migrate:up` / `-- migrate:down` sections. `npx dbmate up` applies new ones and records them in `schema_migrations`. A schema change is always a **new** file; never edit one that has already run anywhere. Seed data (`db/seed.sql`) is run once per environment, separately.
+**Migrations:** [dbmate](https://github.com/amacneil/dbmate). Plain SQL files in `db/migrations/`, each with `-- migrate:up` / `-- migrate:down` sections. `npx dbmate up` applies new ones and records them in `schema_migrations`. Until the first shared or production database exists, schema changes go straight into `init.sql`. After that, each one is a **new** file; never edit one that has already run anywhere. Seed data (`db/seed.sql`) is run once per environment, separately.
 
 #### Others
 | File | Purpose |
@@ -472,6 +484,7 @@ JSON columns come back already parsed (mysql2 does this by default).
 | `shared/clock.ts`, `shared/id-generator.ts` | `now()` and `ulid()` behind interfaces, so tests are deterministic |
 | `shared/ttl-cache.ts` | Small in-memory TTL map used by PolicyService and ApiKeyAuthenticator |
 | `shared/errors.ts` | `ApiError` subclasses: `UnauthorizedError` 401, `ConflictError` 409, `PayloadTooLargeError` 413, `ValidationError` 400, `UnknownMarketError` 400, `NotFoundError` 404 |
+| `shared/within.ts` | `within(ms, promise)`: stop waiting after a time limit |
 
 ### 4.5 Composition: `src/server/container.ts`
 ```ts
@@ -485,9 +498,9 @@ export function buildContainer(): Container {
 }
 export function getContainer(): Container { return (container ??= buildContainer()); }  // module-level, NOT globalThis
 ```
-At startup (`instrumentation.ts`): validate the env, then `registry.assertCovers(await configRepo.activeProviderCodes())`. **Either failing stops the app.**
+At startup (`instrumentation.ts`): validate the env, then `registry.assertCovers(await configRepo.activeProviderCodes())`. **Either failing ends the process** (`startOrExit()`), so the platform restarts it. Next.js alone would log the error and stay up, answering 500.
 
-The container is kept in a module-level variable, not on `globalThis`, so a dev hot reload rebuilds it from the new code. Only the DB pool lives on `globalThis`, so reloads don't leak connections. Because Next.js may load a module more than once in a process, **recognise our errors with `isApiError()` / `isNotImplementedError()` from `shared/errors.ts`, never `instanceof`.**
+The container is kept in a module-level variable, not on `globalThis`, so a dev hot reload rebuilds it from the new code. Only the DB pool lives on `globalThis`, so reloads don't leak connections. Because Next.js may load a module more than once in a process, **recognise our errors with `isApiError()` from `shared/errors.ts`, never `instanceof`.**
 
 ---
 
@@ -543,17 +556,18 @@ sequenceDiagram
 
 ```
 src/
-├─ app/api/
+├─ app/
 │  ├─ v1/verifications/route.ts            VerificationRoute (POST, caller's server)
+│  ├─ v1/verifications/[id]/route.ts       VerificationRoute (GET, caller's server)
 │  ├─ v1/verify/route.ts                   VerificationRoute (POST, browser)
-│  ├─ v1/verifications/[id]/route.ts       VerificationRoute (GET)
+│  ├─ v1/sdk.js/route.ts                   the browser script (GET)
 │  └─ health/route.ts
 ├─ server/
 │  ├─ container.ts
 │  ├─ application/
 │  │  ├─ api-key-authenticator.ts
 │  │  ├─ verification-service.ts
-│  │  ├─ client-config-service.ts
+│  │  ├─ sdk-script-service.ts
 │  │  ├─ schemas.ts                         zod: request body, response DTO
 │  │  └─ http.ts                            withErrorHandling(), bearer parsing
 │  ├─ domain/
@@ -576,11 +590,11 @@ src/
 │  ├─ clients/       http-client.ts · secret-store.ts · key-vault-secret-store.ts
 │  ├─ config/        env.ts
 │  ├─ logging/       logger.ts · pino-logger.ts
-│  ├─ shared/        clock.ts · id-generator.ts · ttl-cache.ts · errors.ts
+│  ├─ shared/        clock.ts · id-generator.ts · ttl-cache.ts · within.ts · errors.ts
+│  ├─ sdk/           runtime.ts                the browser script's own code (UserVerifier.run)
 │  ├─ testing/builders.ts                    test data builders (aPlan, anInput, ...)
 │  └─ startup.ts                             startup checks, called from instrumentation.ts
 ├─ instrumentation.ts
-public/verification.js                      browser loader (separate doc)
 db/migrations/ (dbmate) · db/seed.sql
 ```
 Unit tests sit next to the file they test. Integration tests (real MySQL) live in `tests/integration/`.
@@ -601,96 +615,9 @@ Unit tests sit next to the file they test. Integration tests (real MySQL) live i
 
 ---
 
-## 8. Build order
-
-Phases and tasks use one numbering, the same as the task labels in each stub's `NotImplementedError`. What each task delivers and when it is done: [WORK-PLAN.md](WORK-PLAN.md).
-
-| Task | Piece | Depends on |
-|---|---|---|
-| 1 | `types.ts`, `Verifier`, `Check`, `RateLimiter` interfaces, `errors.ts`, `container.ts`, `FakeVerifier`, route + `VerificationService` wired end to end (**done**) | — |
-| 2a | The 4 checks + table-driven tests of the real rules (the `DecisionEngine` combining logic was done in task 1) | 1 |
-| 2b | `BaseVerifier` + `CircuitBreaker` + `HttpClient` + tests (**done**) | 1 |
-| 2c | `ConfigRepository`, `PolicyService`, `ApiKeyAuthenticator`, API key script (**done**) | 1 |
-| 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
-| 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
-| 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests (**done**) | 2c |
-| 4a | New flow server side: create / verify endpoints (**done**) | Phase 3 |
-| 4b | `sdk.js` endpoint, `SdkScriptService` (§10), browser runtime (`UserVerifier.run`) and a test page (**done**) | Phase 3 |
-| 4c | Env var renames and seed changes for the first release | Phase 3 |
-
-Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the same time: they touch different files and only meet through the types written in task 1. 
-
----
-
-## 9. Open points
+## 8. Open points
 
 Tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md). Points specific to this document:
 
 1. **Callers treat anything other than `COMPLETED` as VALID** (fail-open). Assumed by the new flow; to be agreed with the caller teams (pending decision 2).
 2. **Unknown market**: decided, it uses the `ZZ` policies (decision 3).
-3. **`providers.on_error`** is honoured by the engine as designed. INVALID is allowed by the schema but should not be used (see the earlier discussion).
-
----
-
-## 10. Planned changes for the new verification flow
-
-Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; so are the endpoints (4a), `sdk.js` and the browser script (4b). Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional).
-
-### 10.1 Routes
-
-| Route file | Endpoint | Auth | Calls |
-|---|---|---|---|
-| `v1/verifications/route.ts` (**done**) | `POST /v1/verifications` | API key | `verificationService.create(requester, input)` → `201` |
-| `v1/verify/route.ts` (**done**) | `POST /v1/verify` (+ `OPTIONS`) | One-use `verificationId` | `verificationService.complete(request, client)` → `200` |
-| `v1/verifications/[id]/route.ts` (unchanged) | `GET /v1/verifications/:id` | API key | `verificationService.getById(...)`, now with `status` |
-| `v1/sdk/route.ts` (**done**; `next.config` rewrites `/v1/sdk.js` to it) | `GET /v1/sdk.js` | Public | `sdkScriptService.getScript(requester, market)` → JavaScript |
-| `v1/client/config/route.ts` | **Removed** (done in 3a/3b) | | |
-
-The visitor's IP is read from `X-Azure-ClientIP` by a small helper in `application/http.ts`, trusted only because App Service accepts traffic from our Front Door alone.
-
-### 10.2 Application layer
-
-**`VerificationService`**: done in 4a (§4.2).
-
-**`SdkScriptService`** (**done**):
-```ts
-constructor(deps: { configRepo, policy, credentials, registry, publicBaseUrl, clock, log })
-getScript(requesterCode: string, market: string): Promise<{ source: string; etag: string; cacheable: boolean }>
-```
-- The runtime (`src/server/sdk/runtime.ts`) + `registry.get(code).browserLoader(credentials)` for each ENFORCE / SHADOW provider this requester has vendor keys for. A provider over its rate limit stays in, so that its result is recorded as `RATE_LIMITED`, not `NO_TOKEN`.
-- In-memory cache per requester + market (30 s), one rebuild at a time, last good copy kept on errors. Unknown requester / market → a runtime with no providers (never a broken script). A script built during a failure, with no good copy to fall back on, has `cacheable: false`.
-
-### 10.3 Types (`domain/types.ts`, `application/schemas.ts`)
-
-| Type | Change |
-|---|---|
-| `CallerInput`, `VerifyRequest`, `ClientInfo` | **Done in 4a.** They replace `VerificationInput`. |
-| `VerifyContext` | `token?: string` → `clientData?: Record<string, string>` (e.g. `{ sessionId }` or `{ token, pass }`). **Add** `panelistId`, `sampleId`, `uniqueId`. |
-| `NormalizedResult.verdict` | `'REAL' \| 'FAKE' \| 'OTHER'`; `undefined` = empty decision (check skipped). |
-| `VerificationRecord` | **Done in 3c.** **Add** `status` (`PENDING` / `PROCESSING` / `COMPLETED` / `EXPIRED`) and `completedAt`; decision fields optional until COMPLETED. |
-| `ClientAsset`, `ClientConfig` | **Removed** (done) |
-
-### 10.4 Domain layer
-
-- **`Verifier`** (**done in 3a/3b**): `clientAssets()` becomes `browserLoader(credentials): { source: string; config: Record<string, unknown> }`. `source` is the provider's plain-JS loader (`providers/<code>/browser-loader.ts`); `config` holds **public** values only (Verisoul project ID and SDK host; RD publishable key and environment). `FakeVerifier` returns a loader that yields a fixed token.
-- **`VerdictCheck`** (**done in 2a**): params gain `requireAllAllowedFlags` (Fake passes only if every allowed flag is raised and no other flag is, plus the country match). `OTHER` fails; `undefined` is skipped.
-- **Adapters**: Verisoul `callApi` sends `account.id = "{panelistId}-{projectId}"`; RD uses the v3 server-to-server search with the private key and the `token` header (see [CLIENT-SDK.md §6.4](CLIENT-SDK.md#64-what-our-server-does-with-the-tokens)). The RD URL contains the private key: never log it.
-- **Policy, orchestrator, decision engine, rate limiter, circuit breaker**: no change.
-
-### 10.5 Infrastructure
-
-**`VerificationRepository`**: done in 3c (§4.4). `claim()` returns the saved input and requester, which `complete` needs.
-
-**`config/env.ts`**: provider variables renamed (**done in 3a/3b**) as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) is **done in 4a**; it is required. The 5-minute lifetime is a constant in `VerificationService`.
-
-**`shared/errors.ts`**: `ConflictError` (409) and `PayloadTooLargeError` (413), **done in 4a**.
-
-### 10.6 Effect on the tasks
-
-| Task | Effect |
-|---|---|
-| 2a (checks) | **Done.** `VerdictCheck` implements `requireAllAllowedFlags` and `OTHER` |
-| 2b, 2c | None |
-| 3a, 3b (adapters) | Use `clientData`; RD uses v3 server-to-server search; each adapter adds its `browser-loader.ts` |
-| 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete` (**done**) |
-| 4a, 4b, 4c | New: the endpoints (4a, **done**), `SdkScriptService` and the browser runtime (4b, **done**), seed (4c) |

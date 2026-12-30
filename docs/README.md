@@ -118,14 +118,14 @@ Matching today's behaviour exactly ([PENDING-DECISIONS.md](PENDING-DECISIONS.md)
 | Research Defender | ENFORCE | DUPLICATE; SCORE at most `dfpScore` (equal passes) |
 | Verisoul | SHADOW | VERDICT: Real passes; Fake passes only if `vpn` **and** `location_spoofing` are both raised, no other signal is, and the country matches |
 
-Geo lock stays in TPS and MDFL (we return `country`). Registration is out of scope. `db/seed.sql` still has the earlier rules (Verisoul SCORE, an RD COUNTRY check, registration requesters) until task 4c changes it.
+Geo lock stays in TPS and MDFL (we return `country`). Registration is out of scope. `db/seed.sql` still has an RD COUNTRY check and the registration requesters; both are to be changed in the admin UI before rollout (4c is skipped).
 
 ---
 
 ## 4. How the code is organised
 
 ```
-src/app/api/              HTTP routes only. Parse, call one service, map errors. ~20 lines each.
+src/app/                  HTTP routes only. Parse, call one service, map errors. ~20 lines each.
 src/server/
   application/            The steps of a request: VerificationService, ApiKeyAuthenticator,
                           request schema, HTTP helpers
@@ -211,7 +211,7 @@ The service runs end to end and saves its results. Phases and tasks share one nu
 
 1. Read your task in [WORK-PLAN.md](WORK-PLAN.md): what to build, which files, and when it is done.
 2. Read that class's section in [CLASS-ARCHITECTURE.md §4](CLASS-ARCHITECTURE.md). It lists the API, the rules and what to test.
-3. Turn the matching `it.todo` tests into real tests, then implement until they pass.
+3. Write the tests that section lists, then implement until they pass.
 4. Run `npm run check` (typecheck, lint, tests) before opening a PR.
 
 ---
