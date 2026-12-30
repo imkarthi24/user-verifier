@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fake = vi.hoisted(() => ({ sdkScriptService: { getScript: vi.fn() } }));
 vi.mock('@/server/container', () => ({ getContainer: () => fake }));
 
-import { GET } from '@/app/api/v1/sdk/route';
+import { GET } from '@/app/v1/sdk.js/route';
 
 const get = (query: string, headers: Record<string, string> = {}) =>
-  GET(new Request(`http://localhost/api/v1/sdk${query}`, { headers }), undefined);
+  GET(new Request(`http://localhost/v1/sdk.js${query}`, { headers }), undefined);
 
 beforeEach(() => {
   vi.resetAllMocks();

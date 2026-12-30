@@ -9,7 +9,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock('@/server/container', () => ({ getContainer: () => fake }));
 
-import { POST } from '@/app/api/v1/verifications/route';
+import { POST } from '@/app/v1/verifications/route';
 
 const survey = { id: 1, code: 'TPSWEB', flow: 'SURVEY' };
 const registration = { id: 2, code: 'TPS_REG', flow: 'REGISTRATION' };
@@ -17,7 +17,7 @@ const validBody = { market: 'in', projectId: 22, panelistId: 11, uniqueId: 'u-1'
 
 const post = (body: unknown) =>
   POST(
-    new Request('http://localhost/api/v1/verifications', {
+    new Request('http://localhost/v1/verifications', {
       method: 'POST',
       headers: { authorization: 'Bearer test-key' },
       body: JSON.stringify(body),

@@ -6,14 +6,14 @@ import { ConflictError, NotFoundError } from '@/server/shared/errors';
 const fake = vi.hoisted(() => ({ verificationService: { complete: vi.fn() } }));
 vi.mock('@/server/container', () => ({ getContainer: () => fake }));
 
-import { OPTIONS, POST } from '@/app/api/v1/verify/route';
+import { OPTIONS, POST } from '@/app/v1/verify/route';
 
 const verificationId = '01JF8Z3K7Q2M5N9P4R6S8T0V1W';
 const validBody = { verificationId, tokens: { verisoul: { sessionId: 's' } } };
 
 const post = (body: unknown, headers: Record<string, string> = {}) =>
   POST(
-    new Request('http://localhost/api/v1/verify', {
+    new Request('http://localhost/v1/verify', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'https://survey.example.test', ...headers },
       body: typeof body === 'string' ? body : JSON.stringify(body),
