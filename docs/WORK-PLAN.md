@@ -4,18 +4,18 @@ What has been built, what is left, and in what order.
 
 ## How to read this plan
 
-- The work is split into **7 phases**, done in order, except that Phase 7 can run alongside Phases 3–6.
+- The work is split into **7 phases**, done in order. (Phase 5 needs only 2c, so it doesn't wait for open vendor questions in Phase 3.)
 - Each phase has one or more **tasks**, labelled with the phase number and a letter: **2a, 2b, 2c**, and so on.
-- **Tasks in the same phase can be built at the same time** by different people. They touch different files. (Exception: 7a comes before the rest of Phase 7.)
+- **Tasks in the same phase can be built at the same time** by different people. They touch different files. (Exception: Phase 5 is built in order: 5a, 5b, 5c; 5d any time after 5a.)
 - **The same labels are used in the code.** Every unfinished method throws `NotImplementedError('<what>', '<task>')`, for example `NotImplementedError('CircuitBreaker.canCall', '2b')`. To list everything still open:
   ```bash
   grep -rn "NotImplementedError(" src --include=*.ts | grep -v errors.ts
   ```
 - Each task says **what to build**, **which files**, and **when it is done**.
 
-Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
+Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [ADMIN-UI.md](ADMIN-UI.md) (admin screens) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so are 3c (rate limiter, storage), 4a (server endpoints) and 4b (`sdk.js` and the browser script). 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. 4c (seed for the first release) is next.
+> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so are 3c (rate limiter, storage), 4a (server endpoints) and 4b (`sdk.js` and the browser script). 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. The admin UI (Phase 5) is next. 4c is skipped: its rules are set in the admin UI once 5b is done.
 
 ---
 
@@ -25,13 +25,13 @@ Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIEN
 |---|---|---|---|---|---|
 | **1** | Skeleton: types, wiring, pipeline with fake providers, routes, database | 1 | — | **Done** | — |
 | **2** | Core logic that needs no vendor | 2a Checks · 2b Calling a vendor safely · 2c Config, policy and auth | Phase 1 | **Done** | 3 days |
-| **3** | Real vendors and real storage | 3a Verisoul adapter · 3b RD adapter · 3c Rate limiter and storage | 2b (for 3a, 3b), 2c (for 3c), sandbox access (for 3a, 3b) | **Next** | 2–3 days |
-| **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | 4a done | 2–3 days |
-| **5** | Live on Azure, tested end to end | 5a Azure setup · 5b End-to-end tests · 5c Ops scripts and runbook | Phase 4 | | 2 days |
-| **6** | Callers switched over | 6 Rollout | Phase 5 | | after staging |
-| **7** | Admin UI for all configuration | 7a Foundation · 7b Requesters and API keys · 7c Providers, rate limits · 7d Countries, policies, checks | 2c; 5a to go live | | not sized yet |
+| **3** | Real vendors and real storage | 3a Verisoul adapter · 3b RD adapter · 3c Rate limiter and storage | 2b (for 3a, 3b), 2c (for 3c), sandbox access (for 3a, 3b) | 3c done; 3b to be confirmed with RD | 2–3 days |
+| **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | 4a, 4b done | 2–3 days |
+| **5** | Admin UI for all configuration | 5a Foundation and sign-in · 5b Countries and policies · 5c Requesters, API keys, vendor keys · 5d Providers, rate limits, admins | 2c | **Next** | not sized yet |
+| **6** | Live on Azure, tested end to end | 6a Azure setup · 6b End-to-end tests · 6c Purge job and runbook | Phases 4 and 5 | | 2 days |
+| **7** | Callers switched over | 7 Rollout | Phase 6 | | after staging |
 
-Work that depends on other people (vendor sandboxes, caller teams, Azure) is listed in [Outside the code](#outside-the-code-start-now). **Start it now**: it blocks Phases 3, 5 and 6.
+Work that depends on other people (vendor sandboxes, caller teams, Azure) is listed in [Outside the code](#outside-the-code-start-now). **Start it now**: it blocks Phases 3, 6 and 7.
 
 ```mermaid
 flowchart LR
@@ -45,14 +45,14 @@ flowchart LR
     P3a --> P4
     P3b --> P4
     P3c --> P4
-    P4 --> P5[Phase 5<br/>Azure + end-to-end]
-    P5 --> P6[Phase 6<br/>Rollout]
-    P2c --> P7[Phase 7<br/>Admin UI]
-    P5 -. to go live .-> P7
+    P2c --> P5[Phase 5<br/>Admin UI]
+    P4 --> P6[Phase 6<br/>Azure + end-to-end]
+    P5 --> P6
+    P6 --> P7[Phase 7<br/>Rollout]
     O[Outside the code:<br/>sandboxes, callers, Azure] -.-> P3a
     O -.-> P3b
-    O -.-> P5
     O -.-> P6
+    O -.-> P7
 ```
 
 ---
@@ -206,33 +206,99 @@ This is the most important test suite in the project: a wrong check either block
 - `sdk.js` contains only the providers the policy enables, no secrets, and is valid JavaScript even for an unknown requester or market.
 - `onDone` fires exactly once on success, when a vendor SDK is blocked, when `/v1/verify` fails, and on timeout (checked on the test page).
 
-### 4c: Config and seed
+### 4c: Config and seed (skipped)
 
-**Build:**
-- Seed changes for the first release ([DB-SCHEMA.md §8](DB-SCHEMA.md)): no RD country check, no registration requesters.
+**Decided 2026-12-30:** not done in the seed file. An admin sets these rules in the admin UI once 5b is done, and **before rollout (Phase 7)**.
 
-**Files:** `db/seed.sql`
+**What to set:**
+- The rules for the first release ([DB-SCHEMA.md §8](DB-SCHEMA.md)): no RD country check, no registration requesters.
 
-**Done when:** the seeded rules match [CLIENT-SDK.md §9](CLIENT-SDK.md#9-rules-for-the-first-release).
+**Done when:** the rules in the admin UI match [CLIENT-SDK.md §9](CLIENT-SDK.md#9-rules-for-the-first-release).
 
 ---
 
-## Phase 5: Live on Azure, tested end to end
+## Phase 5: Admin UI
+
+**Goal:** an admin can view and change all configuration, for every requester, in a web UI, with no SQL and no deploy.
+**Needs first:** 2c (it reads the same tables). Phase 6 puts it live together with the service.
+**Screens, fields and rules:** [ADMIN-UI.md](ADMIN-UI.md). The tasks below say what to build and when it is done. **5a comes first**, then 5b, because a new requester (5c) needs the standard policies. 5d can be built any time after 5a.
+
+Until a screen exists, its configuration is whatever `db/seed.sql` puts in the tables. The verification code reads the same tables and doesn't change.
+
+### 5a: Foundation and sign-in
+
+**Build:**
+- Sign-in, sign-out and the session cookie ([ADMIN-UI.md §8](ADMIN-UI.md#8-how-it-is-built)). Only active users with role `ADMIN` can sign in; their row is checked on every request.
+- `npm run admin:create -- <email>`: creates the first admin, or resets a forgotten password.
+- Layout, menu, and the shared parts: table, form with errors per field, confirmation dialog, "saved, active within …" message.
+- The pattern for every change: action → admin service → admin repository, with the session check, validation and audit columns each in one place.
+
+**Files:** `src/app/admin/`, `src/server/application/admin/`, `src/server/repositories/admin-*.ts` (`ConfigRepository` stays read-only), `scripts/create-admin.mjs`
+
+**Done when:**
+- No page or action under `/admin` works without signing in, except the sign-in page. Each action is tested without a session.
+- Deactivating a user or changing their password ends their sessions.
+- A failed sign-in gives the same answer for an unknown email and a wrong password, and repeated failures are slowed down. No password or hash is ever logged or returned.
+- A form posted from another site is refused.
+- `/v1` and `/health` behave exactly as before.
+
+### 5b: Countries and policies
+
+**Build:**
+- Countries: list, add from the ISO list, rename, deactivate ([§7](ADMIN-UI.md#7-countries-providers-admins)).
+- The policy grid, the policy editor with a form per check type, country policies, "back to default", and "same rule elsewhere" ([§6](ADMIN-UI.md#6-policies-tab)).
+- Each adapter declares which checks it can answer, and the standard checks per provider and flow move into code, for new requesters.
+
+**Done when:**
+- The grid shows exactly what `PolicyService.resolve()` returns (tested against it).
+- Invalid checks can't be saved, and an ENFORCE or SHADOW policy needs at least one. At run time an invalid check would switch the provider off.
+- Every save adds 1 to `version`; a save based on an older version is refused and overwrites nothing.
+- Changes that involve ENFORCE show before and after first. The UI warns when nothing is left in ENFORCE.
+- `ZZ` can't be deactivated, and its policies can't be removed.
+
+### 5c: Requesters, API keys and vendor keys
+
+**Build:**
+- Requesters: list with "what's missing", add, edit, deactivate ([§3](ADMIN-UI.md#3-requesters)).
+- API keys: create, regenerate with an overlap, revoke ([§4](ADMIN-UI.md#4-api-keys-tab)). Key generation moves into one shared function, also used by `npm run key:create`.
+- Vendor keys: state and replace, written to Key Vault ([§5](ADMIN-UI.md#5-vendor-keys-tab)). `SecretStore` stays read-only; writing gets its own interface.
+
+**Done when:**
+- A requester added in the UI can make a successful request with no SQL.
+- The full API key is shown **once**. Only its hash and prefix are stored, and it appears in no log and no later response.
+- After regenerating, both keys work during the overlap; afterwards only the new one does.
+- No secret vendor value ever reaches the browser again after saving (tested on the page's HTML), or a log.
+- Tested with a fake vault. The real one is confirmed in 6a.
+
+### 5d: Providers, rate limits and admins
+
+**Build:**
+- Providers: edit settings and rate limits, add one whose adapter exists, turn one off everywhere ([§7](ADMIN-UI.md#7-countries-providers-admins)).
+- Admins: list, add, deactivate, change your own password.
+
+**Done when:**
+- An active provider without an adapter can't be saved. It would stop the app from starting at the next restart.
+- A timeout and retry count that together don't fit in the browser script's 15 s can't be saved.
+- The last active admin can't be deactivated.
+
+---
+
+## Phase 6: Live on Azure, tested end to end
 
 **Goal:** the service runs on staging in Azure, is tested through the full flow, and is safe to point a caller at.
-**Needs first:** Phase 4, and the Azure items in [Outside the code](#outside-the-code-start-now). The three tasks can be built at the same time.
+**Needs first:** Phases 4 and 5, and the Azure items in [Outside the code](#outside-the-code-start-now). The three tasks can be built at the same time.
 
-### 5a: Azure setup
+### 6a: Azure setup
 
 **Build** ([CLIENT-SDK.md §7](CLIENT-SDK.md#7-hosting-azure-front-door--azure-app-service)):
 - **App Service:** deploy the standalone build; at least 2 instances; Always On; health check on `/health`; ARR affinity off; **accept traffic only from our Front Door** (service tag + `X-Azure-FDID` check).
-- **Front Door:** `/v1/sdk.js` cached on `requester` + `market` only; everything else not cached; WAF rate limits on `/v1/verify` and `/v1/sdk.js`; optional IP allow-list for the server-to-server endpoints.
-- **Key Vault** for staging and production: a managed identity on the App Service with the role *Key Vault Secrets User*, `KEY_VAULT_URL` in the app settings, and one secret per vendor and requester ([DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration)).
+- **Front Door:** `/v1/sdk.js` cached on `requester` + `market` only; everything else not cached, `/admin` included; `/admin` reachable only from the office or VPN addresses, if we have fixed ones; WAF rate limits on `/v1/verify` and `/v1/sdk.js`; optional IP allow-list for the server-to-server endpoints.
+- **Key Vault** for staging and production: a managed identity on the App Service with the role *Key Vault Secrets Officer* (the admin UI writes vendor keys), `KEY_VAULT_URL` in the app settings, and one secret per vendor and requester ([DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration)).
 - **MySQL** for staging and production (e.g. Azure Database for MySQL).
 
-**Done when:** `/health` is green on staging, vendor keys are read from Key Vault there, and requests that don't come through our Front Door are refused.
+**Done when:** `/health` is green on staging, vendor keys are read from Key Vault there and can be replaced in the admin UI, and requests that don't come through our Front Door are refused.
 
-### 5b: End-to-end tests
+### 6b: End-to-end tests
 
 **Build:**
 - Tests through the full flow (create → script → verify → read) against the vendor sandboxes: RD's survey rules (ENFORCE) and Verisoul's verdict rule (SHADOW).
@@ -243,23 +309,22 @@ This is the most important test suite in the project: a wrong check either block
 
 **Done when:** every verification on staging has a `verification_requests` row and one `provider_results` row per provider, and all the tests above pass.
 
-### 5c: Ops scripts and runbook
+### 6c: Purge job and runbook
 
 **Build:**
-- SQL scripts: switch a market's ENFORCE provider; change a rate limit. (Adding an API key: `npm run key:create`, done in 2c.)
 - Purge job: raw responses after 90 days; abandoned PENDING rows.
-- Runbook: switch a market, add or rotate a key, read the logs, what to do when a vendor is down.
+- Runbook: switch a market and regenerate a key (both in the admin UI), read the logs, what to do when a vendor is down.
 
 **Files:** `ops/` (new), `docs/RUNBOOK.md` (new)
 
-**Done when:** a market switches providers by running one script, with no deploy, within 30 s.
+**Done when:** the purge job has run on staging, and someone who didn't write the runbook can switch a market's provider with it.
 
 ---
 
-## Phase 6: Rollout
+## Phase 7: Rollout
 
 **Goal:** callers use the service, and the old in-browser vendor code is gone.
-**Needs first:** Phase 5, and the caller items in [Outside the code](#outside-the-code-start-now).
+**Needs first:** Phase 6, and the caller items in [Outside the code](#outside-the-code-start-now).
 
 Steps:
 1. TPS and MDFL integrate the flow ([CLIENT-SDK.md §10](CLIENT-SDK.md#10-integration-checklist-for-a-calling-app)) and **log our decision without acting on it**.
@@ -272,85 +337,6 @@ A provider added later always starts in **SHADOW** and moves to ENFORCE only aft
 
 ---
 
-## Phase 7: Admin UI
-
-**Goal:** an admin can view and change all configuration, for every requester, in a web UI, with no SQL and no deploy.
-**Needs first:** 2c (it reads the same tables), and 5a to go live. Access was settled in [decision 9](PENDING-DECISIONS.md#9-admin-ui-who-uses-it-and-how-they-sign-in-decided). It doesn't block the rollout and can be built alongside Phases 3–6. **7a comes first**; 7b, 7c and 7d can then be built at the same time.
-
-**Until then, configuration is fixed:** it is whatever `db/seed.sql` puts in the config tables, changed only by script (5c). The service already reads those tables, so the UI adds screens on top and the verification code doesn't change.
-
-**Rules for every screen:**
-- **Deactivate, never delete.** Old verifications point at these rows. A policy is switched off with mode `OFF`.
-- **Codes are fixed once created** (`requesters.code`, `providers.code`, `countries.iso_code`): callers, adapters and logs use them.
-- **The server validates every change**, with the same zod schemas the service uses. The UI's own validation is only for convenience.
-- **Every change sets `updated_by`** (and `created_by` on new rows). There is no history of earlier values (decision 9).
-- **Changes are not instant:** up to 30 s for configuration and 60 s for API keys, because of the caches. The UI says so after saving.
-
-### 7a: Foundation
-
-**Build:**
-- Sign-in with email and password against the `users` table. Passwords are stored only as a slow, salted hash (scrypt from `node:crypto`; plain SHA-256 is fine for random API keys, not for passwords).
-- Sessions: a signed, `HttpOnly`, `Secure`, `SameSite` cookie that expires. Needs a new `SESSION_SECRET` env variable. The user's row is checked on every request.
-- Only active users with role `ADMIN` can sign in. `EDITOR` and `VIEWER` stay in the schema, unused for now.
-- A script that creates the first admin and resets a forgotten password (there is no "forgot password" email).
-- Admin layout and navigation; shared table, form and confirmation components.
-- The pattern for admin writes: route → admin service → admin repository. Access check, validation and audit columns are handled in one place.
-- A screen to add and deactivate admins, and to change a password.
-
-**Files:** `src/app/admin/`, `src/app/api/admin/`, `src/server/application/admin/`, `src/server/repositories/` (new write repositories; `ConfigRepository` stays read-only)
-
-**Done when:**
-- Nothing under `/admin` or `/api/admin` works without signing in, except the sign-in page and its endpoint. **The server** checks this on every request; hiding things in the UI is not enough.
-- Deactivating a user or changing their password ends their sessions. The last active admin can't be deactivated.
-- A failed sign-in gives the same answer for an unknown email and a wrong password. No password or hash is ever logged or returned.
-- Requests from other sites can't make changes (CSRF protection), and repeated failed sign-ins are slowed down.
-- Front Door never caches `/admin` or `/api/admin`.
-
-### 7b: Requesters and API keys
-
-**Build:**
-- List, add, edit and deactivate requesters: code, name, description, flow.
-- **Adding a requester** also creates its first API key and its default (`ZZ`) policies. A provider with no policy row is OFF, so without them nothing would be verified.
-- **API keys:** list (prefix, created, expires, last used), create, revoke, and **cycle**. Cycling creates a new key and sets the old one to expire after a chosen overlap (e.g. 7 days), so the caller can switch without downtime. For a leaked key, the overlap can be zero.
-- Keys are generated the same way as in `scripts/create-api-key.mjs`.
-- **Vendor keys:** set or replace a requester's Verisoul and RD keys. They are saved to Key Vault, not our database, and secret values are never shown again. The app's identity then needs write access to the vault (*Key Vault Secrets Officer*). Until then, use `az keyvault secret set`.
-
-**Done when:**
-- The full key is shown **once**, right after it is created. Only its hash and prefix are stored, and it appears in no log and no later response.
-- After cycling, both keys work during the overlap; afterwards only the new one does.
-- A requester added in the UI can make a successful request with no SQL.
-
-### 7c: Providers and rate limits
-
-**Build:**
-- List, add, edit and deactivate providers: name, timeout, retries.
-- Rate limits per provider: several are allowed (e.g. per minute and per day); no limit is also valid.
-
-**A new vendor still needs code first:** its adapter, its browser loader and its env variables. The UI therefore offers only providers whose adapter is registered (`VerifierRegistry.codes()`) and that have no row yet. Vendor secrets stay in env variables and are never shown in the UI.
-
-**Done when:**
-- An active provider without an adapter can't be saved. It would stop the app from starting at the next restart.
-
-### 7d: Countries and policies
-
-**Build:**
-- List, add, edit and deactivate countries. A new country uses the `ZZ` policies until it gets its own.
-- Policy grid for each requester: countries × providers, showing the mode, the checks, and whether a value is the country's own or comes from `ZZ`.
-- Edit a policy's mode and checks: add, remove and reorder checks, with a form for each check type's params (no raw JSON).
-- Add a country's own policy. It starts as a copy of the requester's `ZZ` policy, checks included. A requester's first policies start from the standard checks for that provider and flow.
-- Show which other policies of the same provider have the same checks, and offer to apply a change to them too. There are no shared defaults, so a rule change is otherwise easy to miss somewhere.
-- A confirmation showing before and after for any change that involves ENFORCE.
-
-**Done when:**
-- The grid shows exactly what `PolicyService.resolve()` returns (tested against it).
-- Every save adds 1 to `version`. If someone else changed the policy meanwhile, the save is refused and nothing is overwritten.
-- Invalid checks can't be saved. At run time they would switch the provider off. An ENFORCE or SHADOW policy needs at least one check.
-- `ZZ` can't be deactivated.
-- The UI warns when a requester and country end up with no ENFORCE provider: every request would be VALID.
-- A provider's first policy starts in SHADOW, or needs an extra confirmation.
-
----
-
 ## Outside the code (start now)
 
 These depend on other people and block later phases, so start them first. The open questions themselves are tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md).
@@ -360,8 +346,9 @@ These depend on other people and block later phases, so start them first. The op
 | Can TPS and MDFL send `projectId`, `panelistId`, `uniqueId` and `dfpScore` from their server before the page is shown? Which ids would other callers have? | TPS / MDFL teams | 4a |
 | Sandbox credentials for Verisoul and RD; save real responses as fixtures | Vendors | 3a, 3b |
 | RD: does the v3 search return `country_code`? | RD | Finishing 3b |
-| Verisoul: billing basis | Verisoul | Phase 6 |
-| App Service plan, Front Door tier (Premium for WAF bot rules), MySQL | Azure / ops | 5a |
-| Callers' page origins and server outbound IPs | TPS / MDFL teams | 5a |
-| Agree the integration: one server call before the page, fail-open on anything but `COMPLETED` (decisions 2 and 6) | TPS / MDFL teams | Phase 6 |
-| Old reporting tables: keep them filled, or move reports (decision 8) | Report owners | Phase 6 |
+| Verisoul: billing basis | Verisoul | Phase 7 |
+| Fixed office or VPN addresses, to restrict `/admin`? | Azure / ops | 6a |
+| App Service plan, Front Door tier (Premium for WAF bot rules), MySQL | Azure / ops | 6a |
+| Callers' server outbound IPs | TPS / MDFL teams | 6a |
+| Agree the integration: one server call before the page, fail-open on anything but `COMPLETED` (decisions 2 and 6) | TPS / MDFL teams | Phase 7 |
+| Old reporting tables: keep them filled, or move reports (decision 8) | Report owners | Phase 7 |

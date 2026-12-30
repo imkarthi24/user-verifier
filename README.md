@@ -60,7 +60,7 @@ Lint enforces the architecture rules: nothing in `src/server` imports `next`; on
 
 ## What's done and what's open
 
-Phases 1 and 2, the rate limiter and storage (3c), the server endpoints (4a) and the browser script (4b) are done. A caller's server creates a verification (`POST /v1/verifications`), the browser completes it (`GET /v1/sdk.js`, then `POST /v1/verify`), and the caller's server reads the result (`GET /v1/verifications/:id`). Research Defender still has to be confirmed with real responses. Next is the seed data for the first release (4c).
+Phases 1 and 2, the rate limiter and storage (3c), the server endpoints (4a) and the browser script (4b) are done. A caller's server creates a verification (`POST /v1/verifications`), the browser completes it (`GET /v1/sdk.js`, then `POST /v1/verify`), and the caller's server reads the result (`GET /v1/verifications/:id`). Research Defender still has to be confirmed with real responses. Next is the admin UI (Phase 5, [docs/ADMIN-UI.md](docs/ADMIN-UI.md)). The rules for the first release are set there too, instead of in the seed data (4c).
 
 The phases still to build, and when each one is finished, are in [docs/WORK-PLAN.md](docs/WORK-PLAN.md).
 

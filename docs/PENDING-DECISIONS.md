@@ -6,9 +6,9 @@ Open decisions, and decisions made recently with their outcome. Each entry says 
 
 | # | Decision | Priority | Blocks |
 |---|---|---|---|
-| 2 | [What callers do when we fail or have no result](#2-what-callers-do-when-we-fail-or-have-no-result) | **High** | Phase 6 (rollout) |
-| 6 | [Questions for callers, vendors and Azure](#6-questions-for-callers-vendors-and-azure) | **High** | Tasks 3a, 3b, 5a; Phase 6 |
-| 8 | [Old reporting tables and other RD flows](#8-old-reporting-tables-and-other-rd-flows) | Medium | Phase 6 (rollout) |
+| 2 | [What callers do when we fail or have no result](#2-what-callers-do-when-we-fail-or-have-no-result) | **High** | Phase 7 (rollout) |
+| 6 | [Questions for callers, vendors and Azure](#6-questions-for-callers-vendors-and-azure) | **High** | Tasks 3a, 3b, 6a; Phase 7 |
+| 8 | [Old reporting tables and other RD flows](#8-old-reporting-tables-and-other-rd-flows) | Medium | Phase 7 (rollout) |
 | 5 | [Smaller simplifications](#5-smaller-simplifications) | Low | Nothing |
 
 ## Decided
@@ -77,11 +77,11 @@ The design assumes callers treat **anything other than `COMPLETED`** (`PENDING`,
 
 | Question | Ask | Blocks |
 |---|---|---|
-| Can TPS and MDFL make one server call (`POST /v1/verifications`) before showing the validation page? | TPS / MDFL teams | Phase 6 |
-| Callers' server outbound IPs (for the optional WAF rule) | TPS / MDFL teams | Task 5a |
+| Can TPS and MDFL make one server call (`POST /v1/verifications`) before showing the validation page? | TPS / MDFL teams | Phase 7 |
+| Callers' server outbound IPs (for the optional WAF rule) | TPS / MDFL teams | Task 6a |
 | Do RD v3 search responses include `country_code` (needed for geo lock)? RD documents it for v4 only. (Answered by RD's docs: a token works **once**.) | RD (or staging) | Finishing 3b |
-| Does Verisoul bill per browser session or per server-side lookup? Can a project be restricted to domains? (Answered by their docs: a session can be scored for 48 hours.) | Verisoul | Phase 6 |
-| Front Door tier (Premium is needed for WAF bot rules) | Azure / ops | Task 5a |
+| Does Verisoul bill per browser session or per server-side lookup? Can a project be restricted to domains? (Answered by their docs: a session can be scored for 48 hours.) | Verisoul | Phase 7 |
+| Front Door tier (Premium is needed for WAF bot rules) | Azure / ops | Task 6a |
 
 ## 7. Rules for the first release (decided)
 
@@ -103,7 +103,7 @@ From [RD-VERISOUL-REFERENCE.md §9](RD-VERISOUL-REFERENCE.md#9-what-this-means-f
 
 ## 9. Admin UI: who uses it, and how they sign in (decided)
 
-**Decided 2026-12-23**, for Phase 7 in [WORK-PLAN.md](WORK-PLAN.md#phase-7-admin-ui):
+**Decided 2026-12-23**, for Phase 5 in [WORK-PLAN.md](WORK-PLAN.md#phase-5-admin-ui). Screens: [ADMIN-UI.md](ADMIN-UI.md).
 
 - **Who:** an admin who manages the configuration of the whole service. Access is not split by requester, and the calling teams don't get logins.
 - **Sign-in:** email and password, using the existing `users` table.

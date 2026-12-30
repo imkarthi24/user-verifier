@@ -40,7 +40,7 @@ flowchart LR
     C -- "8. GET /v1/verifications/:id<br/>API key" --> S
 ```
 
-> **Status:** this flow was agreed on 2026-12-23. The code still has the earlier single `POST /v1/verify` (called by the caller's server with tokens); Phase 4 of the [work plan](WORK-PLAN.md) changes it. The core pipeline described in §3 is the same in both.
+> **Status:** this flow was agreed on 2026-12-23 and is built (4a and 4b in the [work plan](WORK-PLAN.md)). No caller uses it yet.
 
 ---
 
@@ -202,10 +202,10 @@ The service runs end to end and saves its results. Phases and tasks share one nu
 | 1 | Skeleton: types, wiring, pipeline with fakes, routes, database | 1 | Done |
 | 2 | Core logic that needs no vendor | 2a checks · 2b calling a vendor safely · 2c config, policy, auth | Done |
 | 3 | Real vendors and storage | 3a Verisoul · 3b RD · 3c rate limiter, storage | 3c done; RD still to be confirmed |
-| 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | 4a done |
-| 5 | Live on Azure, tested end to end | 5a Azure setup · 5b end-to-end tests · 5c ops scripts, runbook | |
-| 6 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 6 | |
-| 7 | Admin UI for all configuration (until then: `db/seed.sql` and scripts) | 7a foundation · 7b requesters, API keys · 7c providers, limits · 7d countries, policies, checks | Can run alongside 3–6 |
+| 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | 4a, 4b done |
+| 5 | Admin UI for all configuration ([ADMIN-UI.md](ADMIN-UI.md); until then: `db/seed.sql` and scripts) | 5a foundation, sign-in · 5b countries, policies · 5c requesters, API keys, vendor keys · 5d providers, limits, admins | Next |
+| 6 | Live on Azure, tested end to end | 6a Azure setup · 6b end-to-end tests · 6c purge job, runbook | |
+| 7 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 7 | |
 
 ### Picking up a piece of work
 
