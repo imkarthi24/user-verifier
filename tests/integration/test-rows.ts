@@ -21,6 +21,8 @@ export async function cleanUp(): Promise<void> {
     `DELETE v FROM verification_requests v JOIN requesters r ON r.id = v.requester_id WHERE r.code LIKE 'IT\\_VR%'`,
     `DELETE c FROM rate_limit_counters c JOIN provider_rate_limits l ON l.id = c.provider_rate_limit_id WHERE l.provider_id IN (${providers})`,
     `DELETE FROM provider_rate_limits WHERE provider_id IN (${providers})`,
+    "DELETE p FROM policies p JOIN requesters r ON r.id = p.requester_id WHERE r.code LIKE 'IT\\_VR%'",
+    "DELETE k FROM requester_api_keys k JOIN requesters r ON r.id = k.requester_id WHERE r.code LIKE 'IT\\_VR%'",
     "DELETE FROM providers WHERE code LIKE 'it\\_vr%'",
     "DELETE FROM requesters WHERE code LIKE 'IT\\_VR%'",
   ]) {
