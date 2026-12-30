@@ -38,12 +38,12 @@ All master/config tables also have `created_by` / `updated_by` → `users.id`. T
 |---|---|---|
 | `Requester` | `requesters` + new **`requester_api_keys`** | Callers must authenticate. Several keys per requester allow rotation without downtime. |
 | (missing; referenced by `Policy.country_id`) | **`countries`** | The FK target for markets. |
-| `Providers` | `providers` | Adds `timeout_ms`, `max_retries`, `on_error`. |
+| `Providers` | `providers` | Adds `timeout_ms`, `max_retries`. |
 | `Provider_profile` (api_url, **auth_token**) | **Removed.** Shared settings are env vars; each requester's keys are in Azure Key Vault (§3.B) | **No secrets in the DB.** |
 | `Rate Limit` | `provider_rate_limits` + new **`rate_limit_counters`** | The counters need somewhere to live. With no Redis, MySQL holds them. |
 | `Policy.threshold_value` | **`policies.checks`** (JSON) | One int can't express the score direction, country, duplicate or verdict rules. The threshold is the `cap` of the policy's SCORE check. |
 | `Policy.is_active` + `is_decision_maker` | `policies.mode` ENUM(ENFORCE, SHADOW, OFF) | One column, so invalid combinations are impossible. |
-| `Policy.on_threshold_reach_action` | Removed | It overlapped with `provider_rate_limits.on_limit_action`. |
+| `Policy.on_threshold_reach_action` | Removed | A full rate limit always skips the provider. |
 | `Policy.execution_priority` | Removed | Providers are called in parallel, so order has no effect. |
 | `js_assets` | **Removed.** Each provider's browser loader lives in code next to its adapter; `/v1/sdk.js` combines them | Loader code and script URLs change only with the adapter code. See §3.B. |
 | `request` (joined "via code") | `verification_requests` (joins by FK) | The caller's inputs are one JSON column, so callers can differ. Exposes `public_id`, not the auto-increment id. |
@@ -155,7 +155,6 @@ One row per vendor. `code` must match the adapter's key in the code registry.
 | name | VARCHAR(100) | N | |
 | timeout_ms | INT UNSIGNED | N | default 5000 |
 | max_retries | TINYINT UNSIGNED | N | default 1 |
-| on_error | ENUM('VALID','INVALID') | N | default `VALID` (fail-open) |
 | is_active | BOOLEAN | N | default TRUE. FALSE = globally disabled, whatever the policy says |
 | audit columns | | | |
 
@@ -209,7 +208,6 @@ Optional. **No active row means no limit and no counting.** More than one row is
 | provider_id | INT UNSIGNED FK → providers | N | |
 | limit_max | INT UNSIGNED | N | e.g. 240000 |
 | window_seconds | INT UNSIGNED | N | e.g. 86400 |
-| on_limit_action | ENUM('SKIP') | N | Only SKIP for now. The enum leaves room for `ALERT_ONLY` later. |
 | is_active | BOOLEAN | N | default TRUE |
 | audit columns | | | |
 

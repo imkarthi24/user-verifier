@@ -71,7 +71,6 @@ The design assumes callers treat **anything other than `COMPLETED`** (`PENDING`,
 
 - Replace the rolling-window `CircuitBreaker` with a simpler "N failures in a row" version. (Task 2b built the rolling window as specified; swapping it later only touches `circuit-breaker.ts` and its tests.)
 - Lower the default provider timeout to 3000 ms.
-- Drop `providers.on_error` (only VALID should ever be used, so fail-open could be hard-coded).
 
 ## 6. Questions for callers, vendors and Azure
 

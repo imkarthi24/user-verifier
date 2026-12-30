@@ -39,7 +39,7 @@ describe('DecisionEngine: combining rules', () => {
     expect(out.providers[0]?.decision).toBe('INVALID');
   });
 
-  it('runs no checks for a non-OK result and uses onError (fail-open by default)', () => {
+  it('runs no checks for a non-OK result and lets the visitor through (fail-open)', () => {
     const out = engine.decide(
       [{ plan: aPlan({ checks: failing }), result: { ...anOkResult(), status: 'SKIPPED', skipReason: 'RATE_LIMITED' } }],
       input,

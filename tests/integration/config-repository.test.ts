@@ -106,7 +106,7 @@ describe('ConfigRepository', () => {
     expect(await repo.loadPolicyRows(mine, ['QQ', 'QX'])).toEqual([
       {
         countryIso: 'QQ', providerId, providerCode: 'it_p', providerIsActive: false, mode: 'SHADOW',
-        checks, version: 3, timeoutMs: 1234, maxRetries: 2, onError: 'VALID',
+        checks, version: 3, timeoutMs: 1234, maxRetries: 2,
       },
     ]);
     expect(await repo.loadPolicyRows(mine, ['QQ', 'QR'])).toHaveLength(2);

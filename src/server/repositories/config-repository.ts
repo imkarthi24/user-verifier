@@ -1,5 +1,5 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
-import type { Decision, Mode, Requester } from '../domain/types';
+import type { Mode, Requester } from '../domain/types';
 
 /** Row shapes returned to PolicyService / ApiKeyAuthenticator. Already camelCased. */
 export interface ApiKeyRow {
@@ -21,7 +21,6 @@ export interface PolicyRow {
   version: number;
   timeoutMs: number;
   maxRetries: number;
-  onError: Decision;
 }
 
 export interface RateLimitRow {
@@ -84,7 +83,7 @@ export class ConfigRepository {
     // query, not execute: only query expands an array for IN (?). It still escapes every value.
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT c.iso_code, p.id AS provider_id, p.code, p.is_active,
-              pol.mode, pol.checks, pol.version, p.timeout_ms, p.max_retries, p.on_error
+              pol.mode, pol.checks, pol.version, p.timeout_ms, p.max_retries
          FROM policies pol
          JOIN countries c ON c.id = pol.country_id
          JOIN providers p ON p.id = pol.provider_id
@@ -102,7 +101,6 @@ export class ConfigRepository {
       version: r.version,
       timeoutMs: r.timeout_ms,
       maxRetries: r.max_retries,
-      onError: r.on_error,
     }));
   }
 

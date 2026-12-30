@@ -6,7 +6,7 @@ import type { CheckMap } from './checks/check';
  * Spec: docs/CLASS-ARCHITECTURE.md §4.3.
  *
  * Per provider:
- *   status ≠ OK → no checks; decision = plan.onError (VALID = fail-open)
+ *   status ≠ OK → no checks; decision = VALID (fail-open)
  *   status = OK → run plan.checks; any check that ran and failed → INVALID
  * Final: INVALID if ANY ENFORCE provider is INVALID. SHADOW providers never change the answer.
  */
@@ -32,7 +32,7 @@ export class DecisionEngine {
         plan,
         result,
         checks: [],
-        decision: plan.onError,
+        decision: 'VALID',
         reasons: [`${plan.code}:${result.skipReason ?? result.status}`],
       };
     }

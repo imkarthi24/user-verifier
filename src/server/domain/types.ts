@@ -68,7 +68,6 @@ export interface ProviderPlan {
   mode: ActiveMode;
   timeoutMs: number;
   maxRetries: number;
-  onError: Decision;
   checks: CheckConfig[]; // from the policy, in order
   rateLimits: RateLimitConfig[]; // empty = no limit
   policyVersion: number;

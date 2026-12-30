@@ -88,7 +88,6 @@ export class PolicyService {
       mode: row.mode,
       timeoutMs: row.timeoutMs,
       maxRetries: row.maxRetries,
-      onError: row.onError,
       checks,
       rateLimits: limitRows
         .filter((limit) => limit.providerId === row.providerId)

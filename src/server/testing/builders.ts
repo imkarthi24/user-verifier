@@ -18,7 +18,6 @@ export function aPlan(overrides: Partial<ProviderPlan> = {}): ProviderPlan {
     mode: 'ENFORCE',
     timeoutMs: 1000,
     maxRetries: 0,
-    onError: 'VALID',
     checks: [],
     rateLimits: [],
     policyVersion: 1,

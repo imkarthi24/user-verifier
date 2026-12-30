@@ -29,7 +29,6 @@ function aRow(overrides: Partial<PolicyRow> = {}): PolicyRow {
     version: 1,
     timeoutMs: 5000,
     maxRetries: 1,
-    onError: 'VALID',
     ...overrides,
   };
 }
@@ -78,7 +77,6 @@ describe('PolicyService.resolve', () => {
           mode: 'ENFORCE',
           timeoutMs: 5000,
           maxRetries: 1,
-          onError: 'VALID',
           checks,
           rateLimits: [{ id: 7, limitMax: 100, windowSeconds: 60 }],
           policyVersion: 4,
