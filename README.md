@@ -37,7 +37,7 @@ Startup refuses to run if the env is invalid, the DB is unreachable, or an activ
 | `npm run test:integration` | Tests in `tests/integration/` against the docker MySQL |
 | `npm run db:new -- <name>` | New migration file. Never edit a migration that has run anywhere. |
 | `npm run sdk:test-page` | A page that acts as a calling app, to try the whole flow in a browser. Needs the service running and `TEST_PAGE_API_KEY`. |
-| `npm run build` / `npm start` | Production build (standalone) / run it |
+| `npm run build` / `npm start` | Production build, in `.next/standalone` / run it. The build never contains `.env`: a deployment gets its settings from real environment variables. |
 
 ## Where things are
 
