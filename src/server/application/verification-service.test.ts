@@ -150,8 +150,8 @@ describe('VerificationService.complete', () => {
     expect(repo.complete).toHaveBeenCalledWith('42', expect.anything());
     expect(saved).toMatchObject([{ policySnapshot: [{ provider: 'verisoul' }] }]);
     expect(verisoul.calls[0]?.ctx).toMatchObject({
-      publicId: ID, requesterCode: 'MDFLSS', credentials: { key: 'verisoul-MDFLSS' }, clientData: { sessionId: 'ses-v' },
-      panelistId: 11, projectId: 22, uniqueId: 'u-1', ip: '203.0.113.7',
+      requesterCode: 'MDFLSS', credentials: { key: 'verisoul-MDFLSS' }, clientData: { sessionId: 'ses-v' },
+      panelistId: 11, projectId: 22, uniqueId: 'u-1',
     });
   });
 

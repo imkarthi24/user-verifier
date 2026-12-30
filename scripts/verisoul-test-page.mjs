@@ -53,7 +53,7 @@ if (!credentials) fail(`No usable Verisoul keys for ${requesterCode} in .env`);
 
 async function score(sessionId) {
   const { raw, ...result } = await verifier.verify(
-    { publicId: 'test-page', requesterCode, credentials, clientData: { sessionId }, panelistId: 1, projectId: 1 },
+    { requesterCode, credentials, clientData: { sessionId }, panelistId: 1, projectId: 1 },
     { timeoutMs: 15_000, maxRetries: 0 },
   );
   const response = redactSample(raw?.response ?? null);

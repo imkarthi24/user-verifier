@@ -9,7 +9,7 @@ const config = { env: 'staging' as const };
 const credentials = { publishableKey: 'pub-1', privateKey: 'PRIVATE-KEY' };
 const opts = { timeoutMs: 1000, maxRetries: 1 };
 const ctx: VerifyContext = {
-  publicId: 'v1', requesterCode: 'TPSWEB', credentials, clientData: { token: 'tok-1', pass: 'p&a=ss' }, expectedCountry: 'IN', projectId: 22, uniqueId: 'u 55',
+  requesterCode: 'TPSWEB', credentials, clientData: { token: 'tok-1', pass: 'p&a=ss' }, expectedCountry: 'IN', projectId: 22, uniqueId: 'u 55',
 };
 
 function setup(body: unknown = documented, status = 200) {

@@ -94,12 +94,9 @@ export type Credentials = Record<string, string>;
 
 /** What an adapter receives. Holds secrets and personal data: never log it. */
 export interface VerifyContext {
-  publicId: string;
   requesterCode: string;
   credentials: Credentials;
   clientData?: Record<string, string>; // what this provider's browser loader returned; never trust it
-  ip?: string;
-  userAgent?: string;
   expectedCountry?: string;
   projectId?: number;
   campaignId?: number;

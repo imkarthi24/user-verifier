@@ -10,7 +10,7 @@ import type { BrowserLoader } from './verifier';
 
 type CallApi = (ctx: VerifyContext, signal: AbortSignal) => Promise<ApiCallResult>;
 
-const ctx: VerifyContext = { publicId: 'v1', requesterCode: 'TPSWEB', credentials: {}, clientData: { token: 'tok-secret' } };
+const ctx: VerifyContext = { requesterCode: 'TPSWEB', credentials: {}, clientData: { token: 'tok-secret' } };
 const opts = { timeoutMs: 1000, maxRetries: 1 };
 const response: ApiCallResult = { httpStatus: 200, body: { score: 42 }, sent: { session: 's1' } };
 

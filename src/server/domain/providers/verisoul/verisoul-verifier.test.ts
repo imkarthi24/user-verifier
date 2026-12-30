@@ -12,7 +12,7 @@ const config = { apiUrl: 'https://api.example.test/', sdkHost: 'sdk.example.test
 const credentials = { apiKey: 'SECRET-KEY', projectId: 'proj-1' };
 const opts = { timeoutMs: 1000, maxRetries: 0 };
 const ctx: VerifyContext = {
-  publicId: 'v1', requesterCode: 'TPSWEB', credentials, clientData: { sessionId: 'ses-1' }, expectedCountry: 'IN',
+  requesterCode: 'TPSWEB', credentials, clientData: { sessionId: 'ses-1' }, expectedCountry: 'IN',
   panelistId: 11, projectId: 22, sampleId: 33, campaignId: 44, uniqueId: 'u-55',
 };
 

@@ -76,8 +76,7 @@ export class VerificationService {
 
     // 1. Use up the id. From here on nobody else can use it.
     const { id, requester, input } = await this.claim(request, client);
-    const publicId = request.verificationId;
-    const log = this.deps.log.child({ verificationId: publicId, requester: requester.code, market: input.market });
+    const log = this.deps.log.child({ verificationId: request.verificationId, requester: requester.code, market: input.market });
 
     // 2. Which providers run here, and how
     const policy = await this.deps.policy.resolve(requester, input.market);
@@ -88,10 +87,7 @@ export class VerificationService {
     // 4. Call the rest in parallel
     const called = await this.deps.orchestrator.run(callable, (plan) => ({
       ...contextFor(input),
-      publicId,
       clientData: request.tokens[plan.code],
-      ip: client.ip,
-      userAgent: client.userAgent,
       requesterCode: requester.code,
       credentials: credentials.get(plan.code)!,
     }));

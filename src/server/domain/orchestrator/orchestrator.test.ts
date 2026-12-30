@@ -5,7 +5,7 @@ import { FakeVerifier } from '../providers/fake/fake-verifier';
 import { VerifierRegistry } from '../verifier/verifier-registry';
 import { Orchestrator } from './orchestrator';
 
-const ctx = () => ({ publicId: 'X', requesterCode: 'TPSWEB', credentials: {} });
+const ctx = () => ({ requesterCode: 'TPSWEB', credentials: {} });
 
 describe('Orchestrator', () => {
   it('passes timeout and retries from the plan to the verifier', async () => {
