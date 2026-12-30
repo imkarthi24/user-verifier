@@ -1,4 +1,4 @@
-import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Pool, PoolConnection, ResultSetHeader } from 'mysql2/promise';
 import { withTransaction } from '../db/pool';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
 import type { RateLimitConfig } from '../domain/types';
@@ -32,19 +32,6 @@ export class MySqlRateLimiter implements RateLimiter {
         return false;
       }
     }
-  }
-
-  /** Throws on a database error, so that the caller can keep what it had. */
-  async isOver(limits: RateLimitConfig[]): Promise<boolean> {
-    if (limits.length === 0) return false;
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT provider_rate_limit_id AS id, request_count
-         FROM rate_limit_counters
-        WHERE (provider_rate_limit_id, window_start) IN (?)`,
-      [limits.map((limit) => [limit.id, this.windowStart(limit)])],
-    );
-    const counts = new Map(rows.map((row) => [row.id, row.request_count]));
-    return limits.some((limit) => (counts.get(limit.id) ?? 0) >= limit.limitMax);
   }
 
   private async consumeAll(limits: RateLimitConfig[]): Promise<boolean> {

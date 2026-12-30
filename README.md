@@ -36,6 +36,7 @@ Startup refuses to run if the env is invalid, the DB is unreachable, or an activ
 | `npm test` / `npm run test:watch` | Unit tests (no DB) |
 | `npm run test:integration` | Tests in `tests/integration/` against the docker MySQL |
 | `npm run db:new -- <name>` | New migration file. Never edit a migration that has run anywhere. |
+| `npm run sdk:test-page` | A page that acts as a calling app, to try the whole flow in a browser. Needs the service running and `TEST_PAGE_API_KEY`. |
 | `npm run build` / `npm start` | Production build (standalone) / run it |
 
 ## Where things are
@@ -49,6 +50,7 @@ src/server/db/          mysql2 pool + withTransaction
 src/server/clients/     HttpClient (outbound calls to vendors)
 src/server/config/      env.ts: the only reader of process.env
 src/server/logging/     Logger interface + pino implementation
+src/server/sdk/         The browser script's runtime (plain JavaScript as text)
 src/server/shared/      Clock, ids, cache, errors
 src/server/container.ts The only place objects are created and wired
 db/migrations/          Schema (dbmate)        db/seed.sql   Seed data
@@ -58,7 +60,7 @@ Lint enforces the architecture rules: nothing in `src/server` imports `next`; on
 
 ## What's done and what's open
 
-Phases 1 and 2, the rate limiter and storage (3c) and the server endpoints (4a) are done. A caller's server creates a verification (`POST /v1/verifications`), the browser completes it (`POST /v1/verify`), and the caller's server reads the result (`GET /v1/verifications/:id`). Research Defender still has to be confirmed with real responses. Next is `sdk.js`, the browser script (4b).
+Phases 1 and 2, the rate limiter and storage (3c), the server endpoints (4a) and the browser script (4b) are done. A caller's server creates a verification (`POST /v1/verifications`), the browser completes it (`GET /v1/sdk.js`, then `POST /v1/verify`), and the caller's server reads the result (`GET /v1/verifications/:id`). Research Defender still has to be confirmed with real responses. Next is the seed data for the first release (4c).
 
 The phases still to build, and when each one is finished, are in [docs/WORK-PLAN.md](docs/WORK-PLAN.md).
 

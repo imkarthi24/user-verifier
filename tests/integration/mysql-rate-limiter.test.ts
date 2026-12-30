@@ -60,20 +60,8 @@ describe('MySqlRateLimiter', () => {
     expect(await counters(limit)).toEqual([['2026-01-01T00:00:00.000Z', 1], ['2026-01-02T00:00:00.000Z', 1]]);
   });
 
-  it('isOver only looks', async () => {
-    const [a, b] = [await aLimit(2), await aLimit(1)];
-    expect(await limiter.isOver([a, b])).toBe(false);
-    expect(await counters(a)).toEqual([]);
-    await limiter.tryConsume([a, b]);
-    expect(await limiter.isOver([a])).toBe(false);
-    expect(await limiter.isOver([a, b])).toBe(true);
-    clock.advance(60_000);
-    expect(await limiter.isOver([a, b])).toBe(false);
-  });
-
   it('no limits → always allowed', async () => {
     expect(await limiter.tryConsume([])).toBe(true);
-    expect(await limiter.isOver([])).toBe(false);
   });
 
   it('a database error → not allowed, and logged', async () => {

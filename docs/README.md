@@ -81,7 +81,7 @@ We check the key (**401**), validate the body and the market (**400**; which fie
 |---|---|---|---|
 | 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409** (no vendor is called) |
 | 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. A market we don't have uses the `ZZ` rows. Each row brings its own checks. Cached 30 s. | `PolicyService` | No |
-| 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; this requester has no usable keys for the vendor → `SKIPPED / NO_CREDENTIALS`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `VendorCredentials`, `RateLimiter` | No |
+| 3 | Gate each ENFORCE / SHADOW provider: this requester has no usable keys for the vendor → `SKIPPED / NO_CREDENTIALS`; no token → `SKIPPED / NO_TOKEN`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `VendorCredentials`, `RateLimiter` | No |
 | 4 | Call the remaining providers **in parallel**, server to server. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
 | 5 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
 | 6 | **Final decision: `INVALID` if any ENFORCE provider is `INVALID`**, else `VALID`. | `DecisionEngine` | No |

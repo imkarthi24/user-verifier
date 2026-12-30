@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
   // Public URLs from the design (/v1/...) map onto Next's /api folder.
   async rewrites() {
     return [
+      { source: '/v1/sdk.js', destination: '/api/v1/sdk' }, // before the general rule
       { source: '/v1/:path*', destination: '/api/v1/:path*' },
       { source: '/health', destination: '/api/health' },
     ];

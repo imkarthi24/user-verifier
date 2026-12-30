@@ -130,8 +130,9 @@ export class VerificationService {
 
   /**
    * Splits the policy's plans into providers to call and providers to skip.
-   * Token, then the requester's vendor keys, then the rate limit (last, so no quota is spent without the others). Runs one plan at a time,
-   * so quota is only consumed for providers that will really be called.
+   * The requester's vendor keys, then the token, then the rate limit (last, so no quota is spent without the others).
+   * Keys come first because /v1/sdk.js leaves out a provider without keys: its missing token isn't the browser's doing.
+   * Runs one plan at a time, so quota is only consumed for providers that will really be called.
    */
   private async fetchPlans(
     plans: ProviderPlan[],
@@ -143,13 +144,11 @@ export class VerificationService {
     const callable: ProviderPlan[] = [];
     const credentials = new Map<string, Credentials>();
     for (const plan of plans) {
-      if (Object.keys(tokens[plan.code] ?? {}).length === 0) {
-        skipped.push({ plan, result: skippedResult('NO_TOKEN') });
-        continue;
-      }
       const keys = await this.deps.credentials.get(plan.code, requester.code);
       if (!keys) {
         skipped.push({ plan, result: skippedResult('NO_CREDENTIALS') });
+      } else if (Object.keys(tokens[plan.code] ?? {}).length === 0) {
+        skipped.push({ plan, result: skippedResult('NO_TOKEN') });
       } else if (plan.rateLimits.length > 0 && !(await this.consume(plan, log))) {
         skipped.push({ plan, result: skippedResult('RATE_LIMITED') });
       } else {

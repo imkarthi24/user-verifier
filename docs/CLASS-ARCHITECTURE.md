@@ -51,7 +51,7 @@ classDiagram
     class VerificationService { +verify(requester, input) VerificationResponse; +getById(publicId) VerificationRecord }
 
     class PolicyService { +resolve(requester, market) ResolvedPolicy }
-    class RateLimiter { <<interface>> +tryConsume(limits) bool; +isOver(limits) bool }
+    class RateLimiter { <<interface>> +tryConsume(limits) bool }
     class MySqlRateLimiter
     class Orchestrator { +run(plans, ctx) ProviderExecution[] }
     class VerifierRegistry { +register(v); +get(code) Verifier; +assertCovers(codes) }
@@ -98,7 +98,7 @@ classDiagram
 ### Changes from the Detailed Design's class diagram
 | Detailed Design | Here | Why |
 |---|---|---|
-| PolicyService uses RateLimiter | **PolicyService is pure config lookup.** VerificationService (and SdkScriptService, task 4a) call RateLimiter. | Policy can be cached and tested without side effects. Consuming quota is a step in the request flow, not part of a config lookup. |
+| PolicyService uses RateLimiter | **PolicyService is pure config lookup.** VerificationService calls RateLimiter. | Policy can be cached and tested without side effects. Consuming quota is a step in the request flow, not part of a config lookup. |
 | (not shown) | **ApiKeyAuthenticator** | Auth was implicit in VerificationRoute. As a class it can be tested and cached. |
 | (not shown) | **ConfigRepository** | Every config read goes through one place. VerificationRepository stays write-focused. |
 | BaseVerifier has the breaker inside it | **CircuitBreaker** is a separate small class used by BaseVerifier | It can be unit-tested with a fake clock, and BaseVerifier stays readable. |
@@ -225,8 +225,9 @@ getById(publicId: string, requester: Requester): Promise<VerificationRecord | nu
 1. `repo.claim(...)`: once only, else `NotFoundError` (404: unknown or expired) or `ConflictError` (409: already used). The requester and input come from the saved row.
 2. `policy = await this.policy.resolve(requester, input.market)`.
 3. **Gate** each plan, in this order:
-   - `request.tokens[code]` is missing → `SKIPPED / NO_TOKEN`. Every provider needs a browser token. This check comes first so no quota is spent without a token.
-   - `plan.rateLimits.length > 0` and `!await rateLimiter.tryConsume(plan.rateLimits)` → `SKIPPED / RATE_LIMITED`.
+   - this requester has no usable vendor keys → `SKIPPED / NO_CREDENTIALS`. First, because `sdk.js` leaves such a provider out, so its token is always missing too.
+   - `request.tokens[code]` is missing → `SKIPPED / NO_TOKEN`: the visitor's browser couldn't get one.
+   - `plan.rateLimits.length > 0` and `!await rateLimiter.tryConsume(plan.rateLimits)` → `SKIPPED / RATE_LIMITED`. Last, so no quota is spent without keys and a token.
 4. `executions = await orchestrator.run(callablePlans, ctx)`, then merge in the skipped results.
 5. `outcome = engine.decide(executions, checkInput)`.
 6. `await repo.complete(...)`. If this fails it throws (500): the row stays PROCESSING, and the caller, finding no result, lets the visitor through.
@@ -252,7 +253,6 @@ resolve(requester: Requester, market: string): Promise<ResolvedPolicy>   // thro
 ```ts
 interface RateLimiter {
   tryConsume(limits: RateLimitConfig[]): Promise<boolean>;  // consumes; false = over at least one limit
-  isOver(limits: RateLimitConfig[]): Promise<boolean>;      // read-only
 }
 ```
 - `MySqlRateLimiter` uses the atomic upsert from DB-SCHEMA §3.C: one statement for one limit, one transaction for several. A refused call counts against no limit. The window start is `floor(now / windowSeconds) * windowSeconds`, taken from the injected `Clock`.
@@ -521,8 +521,8 @@ sequenceDiagram
     S->>P: resolve(requester, market)
     P-->>S: ResolvedPolicy (plans, snapshot)
     loop each plan
-        S->>S: token present? else SKIPPED/NO_TOKEN
         S->>S: vendor keys for this requester? else SKIPPED/NO_CREDENTIALS
+        S->>S: token present? else SKIPPED/NO_TOKEN
         S->>L: tryConsume(limits) if limited
         L-->>S: false ⇒ SKIPPED/RATE_LIMITED
     end
@@ -616,7 +616,7 @@ Phases and tasks use one numbering, the same as the task labels in each stub's `
 | 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests (**done**) | 2c |
 | 4a | New flow server side: create / verify endpoints (**done**) | Phase 3 |
-| 4b | `sdk.js` endpoint, `SdkScriptService` (§10), browser runtime (`UserVerifier.run`) and a test page | Phase 3 |
+| 4b | `sdk.js` endpoint, `SdkScriptService` (§10), browser runtime (`UserVerifier.run`) and a test page (**done**) | Phase 3 |
 | 4c | Env var renames and seed changes for the first release | Phase 3 |
 
 Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the same time: they touch different files and only meet through the types written in task 1. 
@@ -635,7 +635,7 @@ Tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md). Points specific to this
 
 ## 10. Planned changes for the new verification flow
 
-Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; so are the endpoints (4a). `sdk.js` and the browser script are 4b. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional).
+Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; so are the endpoints (4a), `sdk.js` and the browser script (4b). Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional).
 
 ### 10.1 Routes
 
@@ -644,7 +644,7 @@ Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; so are the e
 | `v1/verifications/route.ts` (**done**) | `POST /v1/verifications` | API key | `verificationService.create(requester, input)` → `201` |
 | `v1/verify/route.ts` (**done**) | `POST /v1/verify` (+ `OPTIONS`) | One-use `verificationId` | `verificationService.complete(request, client)` → `200` |
 | `v1/verifications/[id]/route.ts` (unchanged) | `GET /v1/verifications/:id` | API key | `verificationService.getById(...)`, now with `status` |
-| `v1/sdk/route.ts` (new; `next.config` rewrites `/v1/sdk.js` to it) | `GET /v1/sdk.js` | Public | `sdkScriptService.getScript(requester, market)` → JavaScript |
+| `v1/sdk/route.ts` (**done**; `next.config` rewrites `/v1/sdk.js` to it) | `GET /v1/sdk.js` | Public | `sdkScriptService.getScript(requester, market)` → JavaScript |
 | `v1/client/config/route.ts` | **Removed** (done in 3a/3b) | | |
 
 The visitor's IP is read from `X-Azure-ClientIP` by a small helper in `application/http.ts`, trusted only because App Service accepts traffic from our Front Door alone.
@@ -653,13 +653,13 @@ The visitor's IP is read from `X-Azure-ClientIP` by a small helper in `applicati
 
 **`VerificationService`**: done in 4a (§4.2).
 
-**`SdkScriptService`** (new):
+**`SdkScriptService`** (**done**):
 ```ts
-constructor(deps: { configRepo, policy, rateLimiter, registry, clock, log })
-getScript(requesterCode: string, market: string): Promise<{ source: string; etag: string }>
+constructor(deps: { configRepo, policy, credentials, registry, publicBaseUrl, clock, log })
+getScript(requesterCode: string, market: string): Promise<{ source: string; etag: string; cacheable: boolean }>
 ```
-- Policy for requester + market; drop OFF and over-limit providers (`rateLimiter.isOver`, read-only); runtime + `registry.get(code).browserLoader()` for each remaining provider.
-- In-memory cache per requester + market (30 s), one rebuild at a time, last good copy kept on errors. Unknown requester / market → a runtime with no providers (never a broken script).
+- The runtime (`src/server/sdk/runtime.ts`) + `registry.get(code).browserLoader(credentials)` for each ENFORCE / SHADOW provider this requester has vendor keys for. A provider over its rate limit stays in, so that its result is recorded as `RATE_LIMITED`, not `NO_TOKEN`.
+- In-memory cache per requester + market (30 s), one rebuild at a time, last good copy kept on errors. Unknown requester / market → a runtime with no providers (never a broken script). A script built during a failure, with no good copy to fall back on, has `cacheable: false`.
 
 ### 10.3 Types (`domain/types.ts`, `application/schemas.ts`)
 
@@ -694,4 +694,4 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 | 2b, 2c | None |
 | 3a, 3b (adapters) | Use `clientData`; RD uses v3 server-to-server search; each adapter adds its `browser-loader.ts` |
 | 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete` (**done**) |
-| 4a, 4b, 4c | New: the endpoints (4a, **done**), `SdkScriptService` and the browser runtime (4b), seed (4c) |
+| 4a, 4b, 4c | New: the endpoints (4a, **done**), `SdkScriptService` and the browser runtime (4b, **done**), seed (4c) |

@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so are 3c (rate limiter, storage) and 4a (server endpoints). 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. 4b (`sdk.js` and the browser script) is next.
+> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so are 3c (rate limiter, storage), 4a (server endpoints) and 4b (`sdk.js` and the browser script). 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. 4c (seed for the first release) is next.
 
 ---
 
@@ -158,7 +158,7 @@ This is the most important test suite in the project: a wrong check either block
 ### 3c: Rate limiter and storage (done)
 
 **Build:**
-- `MySqlRateLimiter.tryConsume()` and `isOver()`.
+- `MySqlRateLimiter.tryConsume()`.
 - `verification_requests` with the caller's input as JSON, and a shorter `provider_results` ([DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional)). Changed in `init.sql` itself.
 - `VerificationRepository`: `create()`, `claim()`, `complete()` (one transaction) and `findByPublicId()`.
 
@@ -193,14 +193,14 @@ This is the most important test suite in the project: a wrong check either block
 - A verification id works once: a second `/v1/verify` gets 409; an expired or unknown id gets 404, without any vendor call.
 - The browser never receives the decision; `GET /v1/verifications/:id` returns it only to the requester that created it.
 
-### 4b: `sdk.js` and the browser script
+### 4b: `sdk.js` and the browser script (done)
 
 **Build:**
 - `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService` ([CLASS-ARCHITECTURE.md §10.2](CLASS-ARCHITECTURE.md#102-application-layer)).
 - The browser runtime: `UserVerifier.run({ verificationId, onDone })`; runs the provider loaders in parallel with time limits; posts the tokens to `/v1/verify`; calls `onDone` exactly once.
 - A local test page that acts as a caller: create → page → `onDone` → read the result.
 
-**Files:** `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/sdk-script-service.ts`, `src/server/sdk/` (runtime source), a test page (e.g. `tests/manual/`)
+**Files:** `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/sdk-script-service.ts`, `src/server/sdk/` (runtime source), the test page `scripts/sdk-test-page.mjs`
 
 **Done when:**
 - `sdk.js` contains only the providers the policy enables, no secrets, and is valid JavaScript even for an unknown requester or market.

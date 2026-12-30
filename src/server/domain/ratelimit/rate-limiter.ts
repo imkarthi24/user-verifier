@@ -7,7 +7,4 @@ import type { RateLimitConfig } from '../types';
 export interface RateLimiter {
   /** Reserves one call against EVERY limit. false = over at least one limit, so skip the provider. */
   tryConsume(limits: RateLimitConfig[]): Promise<boolean>;
-
-  /** Read-only: is the provider currently over any limit? Used by /v1/sdk.js. Never consumes. */
-  isOver(limits: RateLimitConfig[]): Promise<boolean>;
 }

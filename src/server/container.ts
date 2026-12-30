@@ -1,4 +1,5 @@
 import { ApiKeyAuthenticator } from './application/api-key-authenticator';
+import { SdkScriptService } from './application/sdk-script-service';
 import { VerificationService } from './application/verification-service';
 import { defaultChecks } from './domain/decision/checks/default-checks';
 import { DecisionEngine } from './domain/decision/decision-engine';
@@ -33,6 +34,7 @@ export interface Container {
   registry: VerifierRegistry;
   authenticator: ApiKeyAuthenticator;
   verificationService: VerificationService;
+  sdkScriptService: SdkScriptService;
 }
 
 export function buildContainer(): Container {
@@ -87,9 +89,18 @@ export function buildContainer(): Container {
     clock,
     log,
   });
+  const sdkScriptService = new SdkScriptService({
+    configRepo,
+    policy,
+    credentials,
+    registry,
+    publicBaseUrl: PUBLIC_BASE_URL,
+    clock,
+    log,
+  });
   const authenticator = new ApiKeyAuthenticator({ repo: configRepo, cache: new TtlCache(60_000, clock), clock, log });
 
-  return { log, configRepo, registry, authenticator, verificationService };
+  return { log, configRepo, registry, authenticator, verificationService, sdkScriptService };
 }
 
 let container: Container | undefined;

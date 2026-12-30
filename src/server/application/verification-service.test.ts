@@ -45,7 +45,6 @@ function setup(opts: {
   const saved: CompletedVerification[] = [];
   const rateLimiter: RateLimiter = {
     tryConsume: vi.fn(async () => opts.rateLimitAllows ?? true),
-    isOver: vi.fn(async () => false),
   };
   const input = anInput({ projectId: 22, panelistId: 11, uniqueId: 'u-1' });
   const repo = {
@@ -198,6 +197,11 @@ describe('VerificationService.complete', () => {
     expect(await complete(tokens)).toMatchObject({ decision: 'VALID', providers: [{ status: 'SKIPPED', skipReason: 'NO_TOKEN' }] });
     expect(verisoul.calls).toHaveLength(0);
     expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
+  });
+
+  it('records missing vendor keys, not a missing token, when there is neither', async () => {
+    const { complete } = setup({ plans: [limited], verifiers: [new FakeVerifier('verisoul')], noKeysFor: 'verisoul' });
+    expect(await complete({})).toMatchObject({ providers: [{ status: 'SKIPPED', skipReason: 'NO_CREDENTIALS' }] });
   });
 
   it('skips a provider whose keys this requester does not have, without spending quota', async () => {

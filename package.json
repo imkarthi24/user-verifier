@@ -21,6 +21,7 @@
     "db:new": "dbmate --migrations-dir db/migrations new",
     "key:create": "node scripts/create-api-key.mjs",
     "verisoul:test-page": "node scripts/verisoul-test-page.mjs",
+    "sdk:test-page": "node scripts/sdk-test-page.mjs",
     "check": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {

@@ -103,11 +103,11 @@ Errors: `401` bad key, `400` invalid body or deactivated market, `500` if we can
 
 ### 3.2 `GET /v1/sdk.js?requester=TPSWEB&market=US`
 
-- Built from policy: providers with mode ENFORCE or SHADOW for that requester and market (market row beats `ZZ`), minus providers that are over their rate limit (read-only check, never uses quota).
+- Built from policy: providers with mode ENFORCE or SHADOW for that requester and market (market row beats `ZZ`), if the requester has keys for that vendor. A provider over its rate limit is still included: the server then records `RATE_LIMITED`, and `NO_TOKEN` keeps meaning that the visitor's browser couldn't get a token.
 - Contains our small runtime plus one loader per included provider, with that provider's **public** browser config (Verisoul project ID and SDK host; RD publishable key and environment). Never a secret.
 - `Content-Type: application/javascript`, `Cache-Control: public, max-age=60`, `ETag`.
-- Unknown requester or market, or a policy error: still returns valid JavaScript (a runtime with no providers), so the page never breaks and `onDone()` still fires. Logged as a warning.
-- In the app, the built script is cached in memory per requester + market (rebuilt at most every 30 s, one rebuild at a time, last good copy kept if the DB is down).
+- Unknown requester, deactivated market, or an error: still returns valid JavaScript (a runtime with no providers), so the page never breaks and `onDone()` still fires. Logged as a warning, or as an error if something failed; a script built during a failure is sent with `no-store`, so no cache keeps it.
+- In the app, the built script is cached in memory per requester + market (rebuilt at most every 30 s, one rebuild at a time, last good copy kept if the DB is down). Together with the 30 s policy cache and the 60 s browser and Front Door caches, a policy change can take a few minutes to reach every visitor.
 
 ### 3.3 `POST /v1/verify`
 
@@ -216,7 +216,9 @@ Rules for callers:
 3. Posts all collected tokens to `/v1/verify` (one try, with a time limit).
 4. Calls `onDone()`.
 
-Proposed time limits (tunable): each loader 10 s; the `/v1/verify` call 15 s; whole run capped at 25 s.
+Time limits (in `src/server/sdk/runtime.ts`): each loader 10 s; the `/v1/verify` call 15 s; whole run capped at 25 s.
+
+To try it locally, `npm run sdk:test-page` acts as a calling app (needs the service running and `TEST_PAGE_API_KEY`). Research Defender's browser code is disabled there unless `--with-rd` is given.
 
 ### 6.3 Provider loaders
 
