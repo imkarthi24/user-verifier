@@ -11,18 +11,16 @@ import { PolicyService } from './policy-service';
 
 const VERISOUL = 1;
 const RD = 2;
-const countries: Record<string, { id: number; isActive: boolean }> = {
-  ZZ: { id: 1, isActive: true },
-  IN: { id: 3, isActive: true },
-  US: { id: 2, isActive: true },
-  FR: { id: 9, isActive: false },
+const countries: Record<string, { isActive: boolean }> = {
+  ZZ: { isActive: true },
+  IN: { isActive: true },
+  US: { isActive: true },
+  FR: { isActive: false },
 };
 
 function aRow(overrides: Partial<PolicyRow> = {}): PolicyRow {
-  const countryIso = overrides.countryIso ?? 'ZZ';
   return {
-    countryIso,
-    countryId: countries[countryIso]!.id,
+    countryIso: 'ZZ',
     providerId: VERISOUL,
     providerCode: overrides.providerId === RD ? 'research_defender' : 'verisoul',
     providerIsActive: true,

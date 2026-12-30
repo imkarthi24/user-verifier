@@ -13,7 +13,6 @@ export type RequesterRow = Requester & { isActive: boolean };
 
 export interface PolicyRow {
   countryIso: string; // the market code, or 'ZZ' for the default row
-  countryId: number;
   providerId: number;
   providerCode: string;
   providerIsActive: boolean;
@@ -72,11 +71,11 @@ export class ConfigRepository {
     return rows[0] ? toRequester(rows[0]) : null;
   }
 
-  async findCountry(isoCode: string): Promise<{ id: number; isActive: boolean } | null> {
-    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT id, is_active FROM countries WHERE iso_code = ?', [
+  async findCountry(isoCode: string): Promise<{ isActive: boolean } | null> {
+    const [rows] = await this.pool.execute<RowDataPacket[]>('SELECT is_active FROM countries WHERE iso_code = ?', [
       isoCode,
     ]);
-    return rows[0] ? { id: rows[0].id, isActive: rows[0].is_active } : null;
+    return rows[0] ? { isActive: rows[0].is_active } : null;
   }
 
   /** Policy rows for this requester in the given markets (the request's market and 'ZZ'), joined with providers. */
@@ -84,7 +83,7 @@ export class ConfigRepository {
     if (isoCodes.length === 0) return [];
     // query, not execute: only query expands an array for IN (?). It still escapes every value.
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT c.iso_code, c.id AS country_id, p.id AS provider_id, p.code, p.is_active,
+      `SELECT c.iso_code, p.id AS provider_id, p.code, p.is_active,
               pol.mode, pol.checks, pol.version, p.timeout_ms, p.max_retries, p.on_error
          FROM policies pol
          JOIN countries c ON c.id = pol.country_id
@@ -95,7 +94,6 @@ export class ConfigRepository {
     );
     return rows.map((r) => ({
       countryIso: r.iso_code,
-      countryId: r.country_id,
       providerId: r.provider_id,
       providerCode: r.code,
       providerIsActive: r.is_active,

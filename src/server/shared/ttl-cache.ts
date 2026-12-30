@@ -41,8 +41,4 @@ export class TtlCache<V> {
     this.set(key, value);
     return value;
   }
-
-  clear(): void {
-    this.entries.clear();
-  }
 }

@@ -87,8 +87,8 @@ describe('ConfigRepository', () => {
   });
 
   it('findCountry', async () => {
-    const id = await country('QQ', { is_active: false });
-    expect(await repo.findCountry('QQ')).toEqual({ id, isActive: false });
+    await country('QQ', { is_active: false });
+    expect(await repo.findCountry('QQ')).toEqual({ isActive: false });
     expect(await repo.findCountry('QX')).toBeNull();
   });
 
@@ -105,7 +105,7 @@ describe('ConfigRepository', () => {
 
     expect(await repo.loadPolicyRows(mine, ['QQ', 'QX'])).toEqual([
       {
-        countryIso: 'QQ', countryId: qq, providerId, providerCode: 'it_p', providerIsActive: false, mode: 'SHADOW',
+        countryIso: 'QQ', providerId, providerCode: 'it_p', providerIsActive: false, mode: 'SHADOW',
         checks, version: 3, timeoutMs: 1234, maxRetries: 2, onError: 'VALID',
       },
     ]);
@@ -134,10 +134,10 @@ describe('ConfigRepository', () => {
 
   it('works with PolicyService: a market we do not have gets the ZZ policies', async () => {
     await conn.query("INSERT IGNORE INTO countries (iso_code, name) VALUES ('ZZ', 'Default')");
-    const zz = (await repo.findCountry('ZZ'))!.id;
+    const [zz] = await conn.query<RowDataPacket[]>("SELECT id FROM countries WHERE iso_code = 'ZZ'");
     const [requesterId, providerId] = [await requester(), await provider('it_p')];
     await insert('policies', {
-      requester_id: requesterId, country_id: zz, provider_id: providerId, mode: 'ENFORCE',
+      requester_id: requesterId, country_id: zz[0]!.id, provider_id: providerId, mode: 'ENFORCE',
       checks: '[{"type":"SCORE","params":{"direction":"AT_LEAST","cap":75}}]',
     });
     const policy = new PolicyService({ repo, checks: defaultChecks, cache: new TtlCache(30_000, systemClock), log: silentLogger });
