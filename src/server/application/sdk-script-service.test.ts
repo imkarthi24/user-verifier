@@ -113,6 +113,19 @@ describe('SdkScriptService', () => {
     expect(log.error).toHaveBeenCalledOnce();
   });
 
+  it('a database that never answers counts as down after 3 s', async () => {
+    const { service, configRepo } = setup();
+    configRepo.findRequesterByCode.mockReturnValue(new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const script = service.getScript('TPSWEB', 'IN');
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await script).toMatchObject({ cacheable: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('with no good script yet, sends one without providers that nobody caches, and retries after 5 s', async () => {
     const { service, configRepo, clock } = setup();
     configRepo.findRequesterByCode.mockRejectedValueOnce(new Error('db down'));

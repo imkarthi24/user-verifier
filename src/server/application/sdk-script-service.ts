@@ -10,9 +10,11 @@ import { buildSdkSource } from '../sdk/runtime';
 import type { Clock } from '../shared/clock';
 import { isApiError } from '../shared/errors';
 import { TtlCache } from '../shared/ttl-cache';
+import { within } from '../shared/within';
 
 const FRESH_MS = 30_000;
 const RETRY_MS = 5_000; // after a failed build
+const BUILD_MS = 3_000; // a page is waiting; a stalled database counts as a failed build
 const KEEP_MS = 24 * 60 * 60_000; // how long an unused script stays available as the last good copy
 const MAX_SCRIPTS = 1_000; // the endpoint is public, so made-up codes must not fill the memory
 
@@ -66,7 +68,7 @@ export class SdkScriptService {
     let script: SdkScript;
     let ttlMs = FRESH_MS;
     try {
-      script = this.toScript(await this.loadersFor(requesterCode, market, log));
+      script = this.toScript(await within(BUILD_MS, this.loadersFor(requesterCode, market, log)));
     } catch (err) {
       log.error({ err }, previous ? 'sdk.js could not be built; using the last good one' : 'sdk.js could not be built; sent without providers');
       script = previous ?? { ...this.toScript(new Map()), cacheable: false };
