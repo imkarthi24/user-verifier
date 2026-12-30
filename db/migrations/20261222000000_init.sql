@@ -169,7 +169,7 @@ CREATE TABLE verification_requests (
   status            ENUM('PENDING','PROCESSING','COMPLETED') NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING past expires_at = expired',
   expires_at        DATETIME(3)     NOT NULL,
   input             JSON            NOT NULL COMMENT 'What the caller sent (projectId, dfpScore, ...)',
-  client            JSON            NULL COMMENT 'Personal data: ip, userAgent, retryCount. Set when claimed',
+  client            JSON            NULL COMMENT 'Personal data: ip, userAgent. Set when claimed',
   decision          ENUM('VALID','INVALID') NULL,
   reasons           JSON            NULL,
   resolved_country  CHAR(2)         NULL,

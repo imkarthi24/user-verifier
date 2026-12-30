@@ -33,7 +33,7 @@ describe('POST /v1/verify', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: 'COMPLETED' });
     expect(fake.verificationService.complete).toHaveBeenCalledWith(
-      { ...validBody, clientRetryCount: 0 },
+      validBody,
       { ip: '203.0.113.7', userAgent: 'x'.repeat(512) },
     );
   });

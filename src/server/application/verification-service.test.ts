@@ -71,7 +71,7 @@ function setup(opts: {
   const allTokens = { verisoul: { sessionId: 'ses-v' }, research_defender: { token: 'tok-rd', pass: 'pass-rd' } };
   /** Completes a verification and returns what was saved, with each provider's result flattened. */
   async function complete(tokens: VerifyRequest['tokens'] = allTokens) {
-    const reply = await service.complete({ verificationId: ID, tokens, clientRetryCount: 1 }, { ip: '203.0.113.7', userAgent: 'UA' });
+    const reply = await service.complete({ verificationId: ID, tokens }, { ip: '203.0.113.7', userAgent: 'UA' });
     expect(reply).toBeUndefined(); // the browser never learns the decision
     const { outcome } = saved[0]!;
     return {
@@ -145,7 +145,7 @@ describe('VerificationService.complete', () => {
       decision: 'VALID', reasons: [], resolvedCountry: 'IN',
       providers: [{ provider: 'verisoul', mode: 'ENFORCE', status: 'OK', decision: 'VALID', score: 80 }],
     });
-    expect(repo.claim).toHaveBeenCalledWith(ID, { ip: '203.0.113.7', userAgent: 'UA', retryCount: 1 }, expect.any(Date));
+    expect(repo.claim).toHaveBeenCalledWith(ID, { ip: '203.0.113.7', userAgent: 'UA' }, expect.any(Date));
     expect(policy.resolve).toHaveBeenCalledWith(expect.objectContaining({ code: 'MDFLSS' }), 'IN');
     expect(repo.complete).toHaveBeenCalledWith('42', expect.anything());
     expect(saved).toMatchObject([{ policySnapshot: [{ provider: 'verisoul' }] }]);

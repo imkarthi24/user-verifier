@@ -9,7 +9,7 @@ import { cleanUp, insertProvider, insertRequester } from './test-rows';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 10, 0, seconds, 123));
 const input = { market: 'BR', platform: 'WEB' as const, geoLock: true, projectId: 22, panelistId: 11, dfpScore: 29.5 };
-const client = { ip: '203.0.113.7', userAgent: 'UA', retryCount: 1 };
+const client = { ip: '203.0.113.7', userAgent: 'UA' };
 
 describe('VerificationRepository', () => {
   const repo = new VerificationRepository(getPool());

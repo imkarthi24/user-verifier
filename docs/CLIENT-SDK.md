@@ -118,8 +118,7 @@ Request:
   "tokens": {
     "verisoul": { "sessionId": "..." },
     "research_defender": { "token": "...", "pass": "..." }
-  },
-  "clientRetryCount": 0
+  }
 }
 ```
 

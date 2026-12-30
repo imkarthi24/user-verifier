@@ -40,14 +40,12 @@ export interface CallerInput {
 export interface VerifyRequest {
   verificationId: string;
   tokens: Record<string, Record<string, string>>; // provider code → what its browser loader returned
-  clientRetryCount: number;
 }
 
 /** About the visitor's browser. Personal data. Stored in verification_requests.client. */
 export interface ClientInfo {
   ip?: string;
   userAgent?: string;
-  retryCount: number;
 }
 
 // ---------------------------------------------------------------- policy

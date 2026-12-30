@@ -42,6 +42,5 @@ export const VerifyRequestSchema = z
     tokens: z
       .record(z.string().min(1).max(32), z.record(z.string().min(1).max(32), z.string().min(1).max(4096)))
       .default({}),
-    clientRetryCount: z.number().int().min(0).max(10).default(0),
   })
   .strict() satisfies z.ZodType<VerifyRequest>;

@@ -135,7 +135,6 @@ export interface CallerInput {
 export interface VerifyRequest {
   verificationId: string;
   tokens: Record<string, Record<string, string>>;   // provider code → what its browser loader returned, e.g. { verisoul: { sessionId } }
-  clientRetryCount: number;
 }
 
 /** One provider's effective config for this request: output of PolicyService */

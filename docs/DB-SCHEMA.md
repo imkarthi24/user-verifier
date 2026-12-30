@@ -315,7 +315,7 @@ One row per verification: what the caller sent, and the final answer. The databa
 | status | ENUM('PENDING','PROCESSING','COMPLETED') | N | default PENDING. A PENDING row past `expires_at` is reported as `EXPIRED` (no job needed) |
 | expires_at | DATETIME(3) | N | Created + 5 min |
 | input | JSON | N | What the caller sent: `platform`, `projectId`, `panelistId`, `sampleId`, `campaignId`, `uniqueId`, `requestType`, `dfpScore`, `expectedCountry`, `geoLock`. Validated by `application/schemas.ts` |
-| client | JSON | Y | **Personal data:** `ip`, `userAgent`, `retryCount`. Set when claimed. Separate, so it can be cleared early |
+| client | JSON | Y | **Personal data:** `ip`, `userAgent`. Set when claimed. Separate, so it can be cleared early |
 | decision | ENUM('VALID','INVALID') | Y | **Final answer.** Set when COMPLETED |
 | reasons | JSON | Y | e.g. `["verisoul:SCORE_BELOW_THRESHOLD"]` |
 | resolved_country | CHAR(2) | Y | Country reported by the ENFORCE provider(s), if any |

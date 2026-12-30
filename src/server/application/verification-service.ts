@@ -70,7 +70,7 @@ export class VerificationService {
    * Runs the checks and saves the result. Returns nothing: the browser must not learn the decision.
    * If the result can't be saved this throws, and the caller, finding no result, lets the visitor through.
    */
-  async complete(request: VerifyRequest, client: Omit<ClientInfo, 'retryCount'>): Promise<void> {
+  async complete(request: VerifyRequest, client: ClientInfo): Promise<void> {
     const { clock } = this.deps;
     const startedMs = clock.nowMs();
 
@@ -115,10 +115,10 @@ export class VerificationService {
   }
 
   private async claim(
-    { verificationId, clientRetryCount }: VerifyRequest,
-    client: Omit<ClientInfo, 'retryCount'>,
+    { verificationId }: VerifyRequest,
+    client: ClientInfo,
   ): Promise<ClaimedVerification> {
-    const claim = await this.deps.repo.claim(verificationId, { ...client, retryCount: clientRetryCount }, this.deps.clock.now());
+    const claim = await this.deps.repo.claim(verificationId, client, this.deps.clock.now());
     if (claim === 'ALREADY_USED') throw new ConflictError('This verification was already used');
     if (typeof claim === 'string') throw new NotFoundError('Verification not found or expired');
     return claim;
