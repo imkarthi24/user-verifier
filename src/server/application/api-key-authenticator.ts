@@ -61,7 +61,7 @@ export class ApiKeyAuthenticator {
       repo.touchApiKey(key.id, now).catch((err: unknown) => log.error({ err, keyPrefix }, 'failed to update last_used_at'));
     }
 
-    const { id, code, flow, allowedOrigins } = found.requester;
-    return { id, code, flow, allowedOrigins };
+    const { id, code, flow } = found.requester;
+    return { id, code, flow };
   }
 }

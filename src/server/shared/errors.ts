@@ -43,9 +43,15 @@ export class UnauthorizedError extends ApiError {
   readonly code = 'UNAUTHORIZED';
 }
 
-export class ForbiddenError extends ApiError {
-  readonly status = 403;
-  readonly code = 'FORBIDDEN';
+/** The request can't be done in the current state, e.g. a verification that was already used. */
+export class ConflictError extends ApiError {
+  readonly status = 409;
+  readonly code = 'CONFLICT';
+}
+
+export class PayloadTooLargeError extends ApiError {
+  readonly status = 413;
+  readonly code = 'PAYLOAD_TOO_LARGE';
 }
 
 export class NotFoundError extends ApiError {

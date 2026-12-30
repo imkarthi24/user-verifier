@@ -119,18 +119,23 @@ export type ProviderStatus = 'OK' | 'ERROR' | 'TIMEOUT' | 'SKIPPED';
 export type SkipReason = 'RATE_LIMITED' | 'NO_TOKEN' | 'NO_CREDENTIALS' | 'CIRCUIT_OPEN';
 export type CheckType = 'SCORE' | 'COUNTRY' | 'DUPLICATE' | 'VERDICT';
 
-export interface Requester { id: number; code: string; flow: Flow; allowedOrigins: string[] }
+export interface Requester { id: number; code: string; flow: Flow }
 
-/** Validated body of POST /v1/verify (zod schema in application/schemas.ts) */
-export interface VerificationInput {
+/** Body of POST /v1/verifications (zod schemas per flow in application/schemas.ts) */
+export interface CallerInput {
   market: string;                       // ISO-2
   platform: Platform;
   projectId?: number; campaignId?: number; panelistId?: number; sampleId?: number;
   uniqueId?: string; requestType?: string;
   dfpScore?: number;                    // 0–100
   expectedCountry?: string; geoLock: boolean;
-  ip?: string; userAgent?: string; retryCount: number;
+}
+
+/** Body of POST /v1/verify, sent by our script */
+export interface VerifyRequest {
+  verificationId: string;
   tokens: Record<string, Record<string, string>>;   // provider code → what its browser loader returned, e.g. { verisoul: { sessionId } }
+  clientRetryCount: number;
 }
 
 /** One provider's effective config for this request: output of PolicyService */
@@ -187,8 +192,9 @@ Each entry lists the class's purpose, its public API, what it depends on, the ru
 
 ### 4.1 HTTP layer: `src/app/api/v1/**`
 
-#### `VerificationRoute`: `verify/route.ts` (POST), `verifications/[id]/route.ts` (GET)
-- **POST:** `authenticator.authenticate(header)` → zod-parse the body → `verificationService.verify(requester, input)` → `200 JSON`.
+#### `VerificationRoute`: `verifications/route.ts` (POST), `verify/route.ts` (POST), `verifications/[id]/route.ts` (GET)
+- **POST /verifications:** authenticate → zod-parse the body for the requester's flow → `verificationService.create(requester, input)` → `201`.
+- **POST /verify** (browser, no API key, any origin): zod-parse → `verificationService.complete(request, clientInfo(req))` → `200 { status: 'COMPLETED' }`. **Never the decision.**
 - **GET /:id:** authenticate → `verificationService.getById(publicId, requester)` → `200` or `404`. A requester can only read its own results.
 - Every route file sets `export const runtime = 'nodejs'` and `export const dynamic = 'force-dynamic'`.
 - Every route is wrapped in `withErrorHandling()`, which maps `ApiError` subclasses to HTTP codes. Anything unexpected becomes a `500` with a request id. **Error bodies never include stack traces.**
@@ -209,22 +215,24 @@ authenticate(authorizationHeader: string | null): Promise<Requester>   // throws
 #### `VerificationService`: the pipeline
 ```ts
 constructor(deps: { policy, rateLimiter, orchestrator, engine, repo, ids, clock, log })   // one deps object, typed with Pick<>, so tests pass plain fakes
-verify(requester: Requester, input: VerificationInput): Promise<VerificationResponse>
+create(requester: Requester, input: CallerInput): Promise<{ verificationId: string; expiresAt: string; sdkUrl: string }>
+complete(request: VerifyRequest, client: { ip?: string; userAgent?: string }): Promise<void>
 getById(publicId: string, requester: Requester): Promise<VerificationRecord | null>
 ```
-`verify()` runs these steps in order:
-1. `publicId = ids.ulid()`; start the timer.
-2. `policy = await this.policy.resolve(requester, input.market)`. Then `repo.create(...)` and `repo.claim(...)`; two separate requests once 4a splits this method.
+`create()` refuses a deactivated market, saves the row as PENDING for 5 minutes and returns the id and script URL. If it can't be saved, it throws.
+
+`complete()` runs these steps in order:
+1. `repo.claim(...)`: once only, else `NotFoundError` (404: unknown or expired) or `ConflictError` (409: already used). The requester and input come from the saved row.
+2. `policy = await this.policy.resolve(requester, input.market)`.
 3. **Gate** each plan, in this order:
-   - `input.tokens[code]` is missing → `SKIPPED / NO_TOKEN`. Every provider needs a browser token. This check comes first so no quota is spent without a token.
+   - `request.tokens[code]` is missing → `SKIPPED / NO_TOKEN`. Every provider needs a browser token. This check comes first so no quota is spent without a token.
    - `plan.rateLimits.length > 0` and `!await rateLimiter.tryConsume(plan.rateLimits)` → `SKIPPED / RATE_LIMITED`.
 4. `executions = await orchestrator.run(callablePlans, ctx)`, then merge in the skipped results.
 5. `outcome = engine.decide(executions, checkInput)`.
-6. `await repo.complete(...)`. **If this or step 2's save fails, log at ERROR level and still return the decision.** Our DB problem must not block the respondent, and the decision is already made.
-7. Map to the response DTO: `{ verificationId, decision, reasons, country, providers[] }`. Each provider entry carries its own `policyVersion`, because policy rows are versioned per provider. A single top-level version would be ambiguous.
+6. `await repo.complete(...)`. If this fails it throws (500): the row stays PROCESSING, and the caller, finding no result, lets the visitor through.
 
-- **It never throws because of a provider.** Only auth/validation errors (from the route), a deactivated market or a failed config lookup can fail a request.
-- **Test** with fakes for every dependency: the call order; skipped providers are not called; a save failure still returns a decision; the response shape.
+- **It never throws because of a provider.**
+- **Test** with fakes for every dependency: the call order; skipped providers are not called; an unusable id calls no vendor; nothing is returned to the browser.
 
 ### 4.3 Domain layer: `src/server/domain/`
 
@@ -464,7 +472,7 @@ JSON columns come back already parsed (mysql2 does this by default).
 | `clients/secret-store.ts`, `clients/key-vault-secret-store.ts` | The `SecretStore` interface, and Azure Key Vault behind it |
 | `shared/clock.ts`, `shared/id-generator.ts` | `now()` and `ulid()` behind interfaces, so tests are deterministic |
 | `shared/ttl-cache.ts` | Small in-memory TTL map used by PolicyService and ApiKeyAuthenticator |
-| `shared/errors.ts` | `ApiError` subclasses: `UnauthorizedError` 401, `ForbiddenError` 403, `ValidationError` 400, `UnknownMarketError` 400, `NotFoundError` 404 |
+| `shared/errors.ts` | `ApiError` subclasses: `UnauthorizedError` 401, `ConflictError` 409, `PayloadTooLargeError` 413, `ValidationError` 400, `UnknownMarketError` 400, `NotFoundError` 404 |
 
 ### 4.5 Composition: `src/server/container.ts`
 ```ts
@@ -489,6 +497,7 @@ The container is kept in a module-level variable, not on `globalThis`, so a dev 
 ```mermaid
 sequenceDiagram
     participant C as Caller backend
+    participant B as Browser (our script)
     participant R as VerificationRoute
     participant A as ApiKeyAuthenticator
     participant S as VerificationService
@@ -499,11 +508,16 @@ sequenceDiagram
     participant D as DecisionEngine
     participant DB as VerificationRepository
 
-    C->>R: POST /v1/verify (Bearer key, body)
+    C->>R: POST /v1/verifications (Bearer key, body)
     R->>A: authenticate(header)
     A-->>R: Requester (or 401)
-    R->>R: zod parse body (or 400)
-    R->>S: verify(requester, input)
+    R->>S: create(requester, input)
+    S->>DB: create(...) as PENDING
+    R-->>C: 201 { verificationId, expiresAt, sdkUrl }
+    B->>R: POST /v1/verify { verificationId, tokens }
+    R->>S: complete(request, client)
+    S->>DB: claim(id), once only (or 404 / 409)
+    DB-->>S: requester, input
     S->>P: resolve(requester, market)
     P-->>S: ResolvedPolicy (plans, snapshot)
     loop each plan
@@ -518,9 +532,10 @@ sequenceDiagram
     O-->>S: ProviderExecution[]
     S->>D: decide(executions, input)
     D-->>S: DecisionOutcome
-    S->>DB: complete(...) in one transaction (failure is logged, not thrown)
-    S-->>R: VerificationResponse
-    R-->>C: 200 { verificationId, decision, reasons, providers[] }
+    S->>DB: complete(...) in one transaction
+    R-->>B: 200 { status: COMPLETED }, no decision
+    C->>R: GET /v1/verifications/:id (Bearer key)
+    R-->>C: { status, decision, reasons, providers[] }
 ```
 
 ---
@@ -530,7 +545,8 @@ sequenceDiagram
 ```
 src/
 ├─ app/api/
-│  ├─ v1/verify/route.ts                   VerificationRoute (POST)
+│  ├─ v1/verifications/route.ts            VerificationRoute (POST, caller's server)
+│  ├─ v1/verify/route.ts                   VerificationRoute (POST, browser)
 │  ├─ v1/verifications/[id]/route.ts       VerificationRoute (GET)
 │  └─ health/route.ts
 ├─ server/
@@ -599,8 +615,8 @@ Phases and tasks use one numbering, the same as the task labels in each stub's `
 | 3a | `VerisoulVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3b | `ResearchDefenderVerifier` (+ its browser loader) | 2b + sandbox fixtures |
 | 3c | `MySqlRateLimiter`, `VerificationRepository` + integration tests (**done**) | 2c |
-| 4a | New flow server side: create / verify / sdk.js endpoints, `SdkScriptService` (§10) | Phase 3 |
-| 4b | Browser runtime (`UserVerifier.run`) and a test page | Phase 3 |
+| 4a | New flow server side: create / verify endpoints (**done**) | Phase 3 |
+| 4b | `sdk.js` endpoint, `SdkScriptService` (§10), browser runtime (`UserVerifier.run`) and a test page | Phase 3 |
 | 4c | Env var renames and seed changes for the first release | Phase 3 |
 
 Tasks with the same number (2a, 2b, 2c; 3a, 3b, 3c; 4a, 4b) can be built at the same time: they touch different files and only meet through the types written in task 1. 
@@ -619,14 +635,14 @@ Tracked in [PENDING-DECISIONS.md](PENDING-DECISIONS.md). Points specific to this
 
 ## 10. Planned changes for the new verification flow
 
-Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; the endpoints are Phase 4. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional).
+Agreed 2026-12-23. Storage (3c) and the adapters (3a, 3b) are done; so are the endpoints (4a). `sdk.js` and the browser script are 4b. Design: [CLIENT-SDK.md](CLIENT-SDK.md). Schema: [DB-SCHEMA.md §3.D](DB-SCHEMA.md#d-transactional).
 
 ### 10.1 Routes
 
 | Route file | Endpoint | Auth | Calls |
 |---|---|---|---|
-| `v1/verifications/route.ts` (new) | `POST /v1/verifications` | API key | `verificationService.create(requester, input)` → `201` |
-| `v1/verify/route.ts` (changed) | `POST /v1/verify` (+ `OPTIONS`) | One-use `verificationId`; CORS origin check | `verificationService.complete(request, client)` → `200` |
+| `v1/verifications/route.ts` (**done**) | `POST /v1/verifications` | API key | `verificationService.create(requester, input)` → `201` |
+| `v1/verify/route.ts` (**done**) | `POST /v1/verify` (+ `OPTIONS`) | One-use `verificationId` | `verificationService.complete(request, client)` → `200` |
 | `v1/verifications/[id]/route.ts` (unchanged) | `GET /v1/verifications/:id` | API key | `verificationService.getById(...)`, now with `status` |
 | `v1/sdk/route.ts` (new; `next.config` rewrites `/v1/sdk.js` to it) | `GET /v1/sdk.js` | Public | `sdkScriptService.getScript(requester, market)` → JavaScript |
 | `v1/client/config/route.ts` | **Removed** (done in 3a/3b) | | |
@@ -635,14 +651,7 @@ The visitor's IP is read from `X-Azure-ClientIP` by a small helper in `applicati
 
 ### 10.2 Application layer
 
-**`VerificationService`** splits into creation and completion. The pipeline itself moves into `complete()` unchanged.
-```ts
-create(requester: Requester, input: VerificationInput): Promise<{ verificationId: string; expiresAt: string; sdkUrl: string }>
-complete(req: VerifyRequest, client: { ip?: string; userAgent?: string; origin: string | null }): Promise<void>
-getById(publicId: string, requester: Requester): Promise<VerificationRecord | null>   // + status
-```
-- `create`: validate the market (deactivated: `UnknownMarketError` → 400), insert the row as PENDING with `expires_at`, build `sdkUrl`.
-- `complete`: `repo.claim(publicId)` (PENDING → PROCESSING, once only; `NotFoundError` 404 / `ConflictError` 409), check `origin` against the requester's `allowedOrigins` (`ForbiddenError` 403), then the existing steps: policy → token / rate-limit gates → orchestrator → engine → `repo.complete(...)`. A save failure is still logged, not thrown.
+**`VerificationService`**: done in 4a (§4.2).
 
 **`SdkScriptService`** (new):
 ```ts
@@ -656,8 +665,7 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 
 | Type | Change |
 |---|---|
-| `VerificationInput` (body of `POST /v1/verifications`) | **Add** `panelistId`, `sampleId`, `uniqueId`. **Remove** `tokens`, `ip`, `userAgent`, `retryCount` (they now arrive with `/v1/verify`). |
-| `VerifyRequest` (new; body of `POST /v1/verify`) | `{ verificationId: string; tokens: Record<string, Record<string, string>>; clientRetryCount: number }`. Strict; ~8 KB limit. |
+| `CallerInput`, `VerifyRequest`, `ClientInfo` | **Done in 4a.** They replace `VerificationInput`. |
 | `VerifyContext` | `token?: string` → `clientData?: Record<string, string>` (e.g. `{ sessionId }` or `{ token, pass }`). **Add** `panelistId`, `sampleId`, `uniqueId`. |
 | `NormalizedResult.verdict` | `'REAL' \| 'FAKE' \| 'OTHER'`; `undefined` = empty decision (check skipped). |
 | `VerificationRecord` | **Done in 3c.** **Add** `status` (`PENDING` / `PROCESSING` / `COMPLETED` / `EXPIRED`) and `completedAt`; decision fields optional until COMPLETED. |
@@ -674,9 +682,9 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 
 **`VerificationRepository`**: done in 3c (§4.4). `claim()` returns the saved input and requester, which `complete` needs.
 
-**`config/env.ts`**: provider variables renamed (**done in 3a/3b**) as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). Add `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) and `VERIFICATION_TTL_SECONDS` (default 300).
+**`config/env.ts`**: provider variables renamed (**done in 3a/3b**) as in [DB-SCHEMA.md §3.B](DB-SCHEMA.md) (`VERISOUL_SDK_HOST`; `RESEARCH_DEFENDER_ENV`, `_PUBLISHABLE_KEY`, `_PRIVATE_KEY`; `VERISOUL_PUBLIC_KEY` removed). `PUBLIC_BASE_URL` (the Front Door host, used to build `sdkUrl`) is **done in 4a**; it is required. The 5-minute lifetime is a constant in `VerificationService`.
 
-**`shared/errors.ts`**: add `ConflictError` (409).
+**`shared/errors.ts`**: `ConflictError` (409) and `PayloadTooLargeError` (413), **done in 4a**.
 
 ### 10.6 Effect on the tasks
 
@@ -686,4 +694,4 @@ getScript(requesterCode: string, market: string): Promise<{ source: string; etag
 | 2b, 2c | None |
 | 3a, 3b (adapters) | Use `clientData`; RD uses v3 server-to-server search; each adapter adds its `browser-loader.ts` |
 | 3c (storage) | `VerificationRepository` gets `create` / `claim` / `complete` (**done**) |
-| 4a, 4b, 4c | New: the endpoints and `SdkScriptService` (4a), the browser runtime (4b), config and seed (4c) |
+| 4a, 4b, 4c | New: the endpoints (4a, **done**), `SdkScriptService` and the browser runtime (4b), seed (4c) |

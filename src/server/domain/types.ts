@@ -19,11 +19,10 @@ export interface Requester {
   id: number;
   code: string;
   flow: Flow;
-  allowedOrigins: string[];
 }
 
-/** Validated body of POST /v1/verify. The zod schema lives in application/schemas.ts. */
-export interface VerificationInput {
+/** What the caller's server sends to POST /v1/verifications. The zod schemas live in application/schemas.ts. */
+export interface CallerInput {
   market: string; // ISO-2, upper case
   platform: Platform;
   projectId?: number;
@@ -35,17 +34,21 @@ export interface VerificationInput {
   dfpScore?: number; // 0–100
   expectedCountry?: string; // ISO-2, upper case
   geoLock: boolean;
+}
+
+/** What our script sends from the visitor's browser to POST /v1/verify. Never trust it. */
+export interface VerifyRequest {
+  verificationId: string;
+  tokens: Record<string, Record<string, string>>; // provider code → what its browser loader returned
+  clientRetryCount: number;
+}
+
+/** About the visitor's browser. Personal data. Stored in verification_requests.client. */
+export interface ClientInfo {
   ip?: string;
   userAgent?: string;
   retryCount: number;
-  tokens: Record<string, Record<string, string>>; // provider code → what its browser loader returned
 }
-
-/** What the caller's server sends. Stored in verification_requests.input. */
-export type CallerInput = Omit<VerificationInput, keyof ClientInfo | 'tokens'>;
-
-/** What comes from the visitor's browser. Personal data. Stored in verification_requests.client. */
-export type ClientInfo = Pick<VerificationInput, 'ip' | 'userAgent' | 'retryCount'>;
 
 // ---------------------------------------------------------------- policy
 
@@ -192,19 +195,22 @@ export interface ProviderSummary {
   reasons: string[];
 }
 
-/** Body of a 200 response from POST /v1/verify. */
-export interface VerificationResponse {
+/** Body of a 201 response from POST /v1/verifications. */
+export interface CreatedVerification {
   verificationId: string;
-  decision: Decision;
-  reasons: string[];
-  country: string | null;
-  providers: ProviderSummary[];
+  expiresAt: string; // ISO-8601 UTC
+  sdkUrl: string;
 }
 
 /** Body of a 200 response from GET /v1/verifications/:id. */
-export interface VerificationRecord extends Partial<Omit<VerificationResponse, 'verificationId'>> {
+export interface VerificationRecord {
   verificationId: string;
-  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'EXPIRED'; // the decision fields are only there when COMPLETED
+  status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'EXPIRED';
   createdAt: string; // ISO-8601 UTC
   completedAt: string | null;
+  // Only when COMPLETED:
+  decision?: Decision;
+  reasons?: string[];
+  country?: string | null;
+  providers?: ProviderSummary[];
 }

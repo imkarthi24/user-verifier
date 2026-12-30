@@ -44,6 +44,13 @@ describe('VerisoulVerifier', () => {
     });
   });
 
+  it('a registration has no panelist or project yet: uniqueId is the account', async () => {
+    const { verifier, request } = setup();
+    await verifier.verify({ ...ctx, panelistId: undefined, projectId: undefined }, opts);
+    expect(request.mock.calls[0]![0].body).toMatchObject({ account: { id: 'u-55' } });
+    expect(request.mock.calls[0]![0].body).not.toHaveProperty('account.group');
+  });
+
   it('leaves unknown metadata out', async () => {
     const { verifier, request } = setup();
     await verifier.verify({ ...ctx, uniqueId: undefined, sampleId: undefined, projectId: 2, expectedCountry: 'WW' }, opts);

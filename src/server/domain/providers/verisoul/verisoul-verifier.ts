@@ -69,11 +69,9 @@ export class VerisoulVerifier extends BaseVerifier {
 
 /** Same request as the calling apps send today, so accounts keep their history at Verisoul. */
 function buildRequest(ctx: VerifyContext): VerisoulRequest {
-  const { clientData, panelistId, projectId, uniqueId, sampleId, campaignId } = ctx;
+  const { clientData, projectId, uniqueId, sampleId, campaignId } = ctx;
   if (!clientData?.sessionId) throw new Error('Missing sessionId from the browser');
-  if (panelistId === undefined || projectId === undefined) {
-    throw new Error('Verisoul needs panelistId and projectId');
-  }
+  const accountId = accountIdFor(ctx);
 
   const metadata = {
     UniqueId: uniqueId,
@@ -85,13 +83,20 @@ function buildRequest(ctx: VerifyContext): VerisoulRequest {
   return {
     session_id: clientData.sessionId,
     account: {
-      id: `${panelistId}-${projectId}`,
-      group: String(projectId),
+      id: accountId,
+      ...(projectId === undefined ? {} : { group: String(projectId) }),
       metadata: Object.fromEntries(
         Object.entries(metadata).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]])),
       ),
     },
   };
+}
+
+/** Surveys: one account per panelist and project. Registrations have neither yet, so the uniqueId is used. */
+function accountIdFor({ panelistId, projectId, uniqueId }: VerifyContext): string {
+  if (panelistId !== undefined && projectId !== undefined) return `${panelistId}-${projectId}`;
+  if (panelistId === undefined && projectId === undefined && uniqueId) return uniqueId;
+  throw new Error('Verisoul needs panelistId and projectId, or only a uniqueId');
 }
 
 function toVerdict(decision: string | null): NormalizedResult['verdict'] {

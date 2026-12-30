@@ -50,7 +50,7 @@ export class ConfigRepository {
   async findApiKey(keyHash: string): Promise<{ key: ApiKeyRow; requester: RequesterRow } | null> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
       `SELECT k.id AS key_id, k.is_active AS key_is_active, k.expires_at, k.last_used_at,
-              r.id, r.code, r.flow, r.allowed_origins, r.is_active
+              r.id, r.code, r.flow, r.is_active
          FROM requester_api_keys k
          JOIN requesters r ON r.id = k.requester_id
         WHERE k.key_hash = ?`,
@@ -66,7 +66,7 @@ export class ConfigRepository {
 
   async findRequesterByCode(code: string): Promise<RequesterRow | null> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      'SELECT id, code, flow, allowed_origins, is_active FROM requesters WHERE code = ?',
+      'SELECT id, code, flow, is_active FROM requesters WHERE code = ?',
       [code],
     );
     return rows[0] ? toRequester(rows[0]) : null;
@@ -140,7 +140,6 @@ function toRequester(row: RowDataPacket): RequesterRow {
     id: row.id,
     code: row.code,
     flow: row.flow,
-    allowedOrigins: row.allowed_origins ?? [],
     isActive: row.is_active,
   };
 }

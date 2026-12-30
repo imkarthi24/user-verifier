@@ -14,6 +14,6 @@ export default defineConfig({
     include: ['tests/integration/**/*.test.ts'],
     fileParallelism: false,
     testTimeout: 20_000,
-    env: { LOG_LEVEL: 'silent' },
+    env: { LOG_LEVEL: 'silent', PUBLIC_BASE_URL: 'https://verify.example.test' },
   },
 });

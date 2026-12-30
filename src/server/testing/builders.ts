@@ -1,14 +1,14 @@
 /** Test data builders. Only imported by *.test.ts files. */
 import type {
+  CallerInput,
   NormalizedResult,
   ProviderPlan,
   Requester,
   ResolvedPolicy,
-  VerificationInput,
 } from '../domain/types';
 
 export function aRequester(overrides: Partial<Requester> = {}): Requester {
-  return { id: 1, code: 'TPSWEB', flow: 'SURVEY', allowedOrigins: [], ...overrides };
+  return { id: 1, code: 'TPSWEB', flow: 'SURVEY', ...overrides };
 }
 
 export function aPlan(overrides: Partial<ProviderPlan> = {}): ProviderPlan {
@@ -33,15 +33,8 @@ export function aPolicy(plans: ProviderPlan[]): ResolvedPolicy {
   };
 }
 
-export function anInput(overrides: Partial<VerificationInput> = {}): VerificationInput {
-  return {
-    market: 'IN',
-    platform: 'WEB',
-    geoLock: false,
-    retryCount: 0,
-    tokens: { verisoul: { sessionId: 'ses-v' }, research_defender: { token: 'tok-rd', pass: 'pass-rd' } },
-    ...overrides,
-  };
+export function anInput(overrides: Partial<CallerInput> = {}): CallerInput {
+  return { market: 'IN', platform: 'WEB', geoLock: false, ...overrides };
 }
 
 export function anOkResult(overrides: Partial<NormalizedResult> = {}): NormalizedResult {

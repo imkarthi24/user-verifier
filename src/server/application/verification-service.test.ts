@@ -7,11 +7,12 @@ import { Orchestrator } from '../domain/orchestrator/orchestrator';
 import { FakeVerifier } from '../domain/providers/fake/fake-verifier';
 import { VerifierRegistry } from '../domain/verifier/verifier-registry';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
-import type { CompletedVerification, ProviderPlan, NewVerification, VerificationInput } from '../domain/types';
+import type { CompletedVerification, NewVerification, ProviderPlan, Requester, VerifyRequest } from '../domain/types';
 import { FakeClock } from '../shared/clock';
+import { ConflictError, NotFoundError, UnknownMarketError } from '../shared/errors';
 import { silentLogger } from '../logging/logger';
 import { aPlan, aPolicy, aRequester, anInput } from '../testing/builders';
-import { VerificationService } from './verification-service';
+import { VerificationService, type VerificationServiceDeps } from './verification-service';
 
 /**
  * End-to-end through the real pipeline (Orchestrator, VerifierRegistry, DecisionEngine) with fakes at the edges:
@@ -29,209 +30,219 @@ const minScoreCheck: Check<{ min: number }> = {
 };
 const minScore = (min: number) => [{ type: 'SCORE' as const, params: { min } }];
 
+const ID = '01TESTULID0000000000000000';
+
 function setup(opts: {
-  plans: ProviderPlan[];
-  verifiers: FakeVerifier[];
+  plans?: ProviderPlan[];
+  verifiers?: FakeVerifier[];
+  requester?: Requester;
   rateLimitAllows?: boolean;
-  createFails?: boolean;
-  completeFails?: boolean;
   noKeysFor?: string;
 }) {
   const registry = new VerifierRegistry();
-  opts.verifiers.forEach((v) => registry.register(v));
+  opts.verifiers?.forEach((v) => registry.register(v));
   const created: NewVerification[] = [];
   const saved: CompletedVerification[] = [];
   const rateLimiter: RateLimiter = {
     tryConsume: vi.fn(async () => opts.rateLimitAllows ?? true),
     isOver: vi.fn(async () => false),
   };
+  const input = anInput({ projectId: 22, panelistId: 11, uniqueId: 'u-1' });
+  const repo = {
+    create: vi.fn(async (row: NewVerification) => void created.push(row)),
+    claim: vi.fn<VerificationServiceDeps['repo']['claim']>(async () => ({ id: '42', requester: opts.requester ?? aRequester(), input })),
+    complete: vi.fn(async (_id: string, row: CompletedVerification) => void saved.push(row)),
+    findByPublicId: vi.fn(async () => null),
+  };
+  const policy = { resolve: vi.fn(async () => aPolicy(opts.plans ?? [])) };
+  const log = { ...silentLogger, warn: vi.fn(), child: () => log };
   const service = new VerificationService({
-    policy: { resolve: vi.fn(async () => aPolicy(opts.plans)) },
+    policy,
     credentials: { get: async (provider, req) => (provider === opts.noKeysFor ? null : { key: `${provider}-${req}` }) },
     rateLimiter,
     orchestrator: new Orchestrator(registry, silentLogger),
     engine: new DecisionEngine({ ...defaultChecks, SCORE: minScoreCheck }),
-    repo: {
-      create: vi.fn(async (row: NewVerification) => {
-        if (opts.createFails) throw new Error('db down');
-        created.push(row);
-      }),
-      claim: vi.fn(async () => ({ id: '42', requester: aRequester(), input: created[0]!.input })),
-      complete: vi.fn(async (id: string, row: CompletedVerification) => {
-        expect(id).toBe('42');
-        if (opts.completeFails) throw new Error('db down');
-        saved.push(row);
-      }),
-      findByPublicId: vi.fn(async () => null),
-    },
-    ids: { ulid: () => '01TESTULID0000000000000000' },
+    repo,
+    ids: { ulid: () => ID },
+    publicBaseUrl: 'https://verify.example.test',
     clock: new FakeClock(),
-    log: silentLogger,
+    log,
   });
-  return { service, created, saved, rateLimiter };
+
+  const allTokens = { verisoul: { sessionId: 'ses-v' }, research_defender: { token: 'tok-rd', pass: 'pass-rd' } };
+  /** Completes a verification and returns what was saved, with each provider's result flattened. */
+  async function complete(tokens: VerifyRequest['tokens'] = allTokens) {
+    const reply = await service.complete({ verificationId: ID, tokens, clientRetryCount: 1 }, { ip: '203.0.113.7', userAgent: 'UA' });
+    expect(reply).toBeUndefined(); // the browser never learns the decision
+    const { outcome } = saved[0]!;
+    return {
+      ...outcome,
+      providers: outcome.providers.map(({ plan, result, decision, reasons }) => ({ provider: plan.code, mode: plan.mode, ...result, decision, reasons })),
+    };
+  }
+  return { service, complete, repo, policy, created, saved, rateLimiter, log };
 }
 
-describe('VerificationService (pipeline wiring)', () => {
-  it('returns VALID when the ENFORCE provider passes, and saves the request', async () => {
-    const verisoul = new FakeVerifier('verisoul', { score: 80, country: 'IN' });
-    const { service, created, saved } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [verisoul] });
+describe('VerificationService.create', () => {
+  it('saves a PENDING verification and returns its id, expiry and script URL', async () => {
+    const { service, created } = setup({});
+    const input = anInput({ dfpScore: 29 });
 
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res).toMatchObject({
-      verificationId: '01TESTULID0000000000000000',
-      decision: 'VALID',
-      reasons: [],
-      country: 'IN',
-      providers: [{ provider: 'verisoul', mode: 'ENFORCE', status: 'OK', decision: 'VALID', score: 80 }],
+    expect(await service.create(aRequester(), input)).toEqual({
+      verificationId: ID,
+      expiresAt: '2026-01-01T00:05:00.000Z',
+      sdkUrl: 'https://verify.example.test/v1/sdk.js?requester=TPSWEB&market=IN',
     });
     expect(created).toEqual([
-      {
-        publicId: '01TESTULID0000000000000000',
-        requesterId: 1,
-        input: { market: 'IN', platform: 'WEB', geoLock: false }, // no tokens, ip or user agent
-        createdAt: new Date('2026-01-01T00:00:00Z'),
-        expiresAt: new Date('2026-01-01T00:05:00Z'),
-      },
+      { publicId: ID, requesterId: 1, input, createdAt: new Date('2026-01-01T00:00:00Z'), expiresAt: new Date('2026-01-01T00:05:00Z') },
     ]);
-    expect(saved).toMatchObject([{ outcome: { decision: 'VALID' }, policySnapshot: [{ provider: 'verisoul' }] }]);
-    expect(verisoul.calls[0]?.ctx.clientData).toEqual({ sessionId: 'ses-v' });
-    expect(verisoul.calls[0]?.ctx).toMatchObject({ requesterCode: 'TPSWEB', credentials: { key: 'verisoul-TPSWEB' } });
   });
 
-  it('returns INVALID with a provider-prefixed reason when an ENFORCE provider fails a check', async () => {
-    const { service } = setup({
-      plans: [aPlan({ checks: minScore(60) })],
-      verifiers: [new FakeVerifier('verisoul', { score: 52 })],
+  it('refuses a deactivated market without saving', async () => {
+    const { service, policy, created } = setup({});
+    policy.resolve.mockRejectedValue(new UnknownMarketError('Market "FR" is not active'));
+    await expect(service.create(aRequester(), anInput())).rejects.toBeInstanceOf(UnknownMarketError);
+    expect(created).toEqual([]);
+  });
+
+  it('fails when it cannot be saved: nothing could be verified later', async () => {
+    const { service, repo } = setup({});
+    repo.create.mockRejectedValue(new Error('db down'));
+    await expect(service.create(aRequester(), anInput())).rejects.toThrow('db down');
+  });
+
+  it.each([
+    { flow: 'SURVEY' as const, dfpScore: undefined, warnings: 1 },
+    { flow: 'SURVEY' as const, dfpScore: 0, warnings: 0 },
+    { flow: 'REGISTRATION' as const, dfpScore: undefined, warnings: 0 },
+  ])('$flow with dfpScore $dfpScore → $warnings warning(s)', async ({ flow, dfpScore, warnings }) => {
+    const { service, log } = setup({});
+    await service.create(aRequester({ flow }), anInput({ dfpScore }));
+    expect(log.warn).toHaveBeenCalledTimes(warnings);
+  });
+});
+
+describe('VerificationService.complete', () => {
+  it.each([
+    ['NOT_FOUND', NotFoundError],
+    ['EXPIRED', NotFoundError],
+    ['ALREADY_USED', ConflictError],
+  ] as const)('%s → refused, and no vendor is called', async (claim, error) => {
+    const verisoul = new FakeVerifier('verisoul');
+    const { complete, repo, rateLimiter } = setup({ plans: [aPlan()], verifiers: [verisoul] });
+    repo.claim.mockResolvedValue(claim);
+    await expect(complete()).rejects.toBeInstanceOf(error);
+    expect(verisoul.calls).toHaveLength(0);
+    expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
+  });
+
+  it('uses the saved input and requester, never anything about them from the browser', async () => {
+    const verisoul = new FakeVerifier('verisoul', { score: 80, country: 'IN' });
+    const { complete, repo, policy, saved } = setup({
+      plans: [aPlan({ checks: minScore(60) })], verifiers: [verisoul], requester: aRequester({ code: 'MDFLSS' }),
     });
 
-    const res = await service.verify(aRequester(), anInput());
+    expect(await complete()).toMatchObject({
+      decision: 'VALID', reasons: [], resolvedCountry: 'IN',
+      providers: [{ provider: 'verisoul', mode: 'ENFORCE', status: 'OK', decision: 'VALID', score: 80 }],
+    });
+    expect(repo.claim).toHaveBeenCalledWith(ID, { ip: '203.0.113.7', userAgent: 'UA', retryCount: 1 }, expect.any(Date));
+    expect(policy.resolve).toHaveBeenCalledWith(expect.objectContaining({ code: 'MDFLSS' }), 'IN');
+    expect(repo.complete).toHaveBeenCalledWith('42', expect.anything());
+    expect(saved).toMatchObject([{ policySnapshot: [{ provider: 'verisoul' }] }]);
+    expect(verisoul.calls[0]?.ctx).toMatchObject({
+      publicId: ID, requesterCode: 'MDFLSS', credentials: { key: 'verisoul-MDFLSS' }, clientData: { sessionId: 'ses-v' },
+      panelistId: 11, projectId: 22, uniqueId: 'u-1', ip: '203.0.113.7',
+    });
+  });
 
-    expect(res.decision).toBe('INVALID');
-    expect(res.reasons).toEqual(['verisoul:SCORE_BELOW_THRESHOLD']);
+  it('INVALID with a provider-prefixed reason when an ENFORCE provider fails a check', async () => {
+    const { complete } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [new FakeVerifier('verisoul', { score: 52 })] });
+    expect(await complete()).toMatchObject({ decision: 'INVALID', reasons: ['verisoul:SCORE_BELOW_THRESHOLD'] });
   });
 
   it('ignores a failing SHADOW provider for the final decision', async () => {
-    const { service } = setup({
+    const { complete } = setup({
       plans: [
         aPlan({ code: 'research_defender', mode: 'ENFORCE' }),
         aPlan({ code: 'verisoul', mode: 'SHADOW', checks: minScore(60) }),
       ],
       verifiers: [new FakeVerifier('research_defender'), new FakeVerifier('verisoul', { score: 10 })],
     });
-
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res.decision).toBe('VALID');
-    expect(res.reasons).toEqual([]);
-    expect(res.providers.find((p) => p.provider === 'verisoul')).toMatchObject({ mode: 'SHADOW', decision: 'INVALID' });
+    const result = await complete();
+    expect(result).toMatchObject({ decision: 'VALID', reasons: [] });
+    expect(result.providers.find((p) => p.provider === 'verisoul')).toMatchObject({ mode: 'SHADOW', decision: 'INVALID' });
   });
 
   it('fails open when the ENFORCE provider errors', async () => {
-    const { service } = setup({
-      plans: [aPlan({ checks: minScore(60) })],
-      verifiers: [new FakeVerifier('verisoul', { status: 'TIMEOUT' })],
-    });
-
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res.decision).toBe('VALID');
-    expect(res.providers[0]).toMatchObject({ status: 'TIMEOUT', decision: 'VALID' });
+    const { complete } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [new FakeVerifier('verisoul', { status: 'TIMEOUT' })] });
+    expect(await complete()).toMatchObject({ decision: 'VALID', providers: [{ status: 'TIMEOUT', decision: 'VALID' }] });
   });
 
   it('fails open when a verifier throws (a bug), recording it as ERROR', async () => {
     const broken = new FakeVerifier('verisoul', () => {
       throw new Error('boom');
     });
-    const { service } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [broken] });
-
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res.decision).toBe('VALID');
-    expect(res.providers[0]?.status).toBe('ERROR');
+    const { complete } = setup({ plans: [aPlan({ checks: minScore(60) })], verifiers: [broken] });
+    expect(await complete()).toMatchObject({ decision: 'VALID', providers: [{ status: 'ERROR' }] });
   });
 
-  it.each<{ name: string; tokens: VerificationInput['tokens'] }>([
+  const limited = aPlan({ checks: minScore(60), rateLimits: [{ id: 1, limitMax: 10, windowSeconds: 60 }] });
+
+  it.each<{ name: string; tokens: VerifyRequest['tokens'] }>([
     { name: 'no token', tokens: {} },
     { name: 'an empty token object', tokens: { verisoul: {} } },
   ])('skips a provider with $name without spending rate-limit quota', async ({ tokens }) => {
     const verisoul = new FakeVerifier('verisoul', { score: 10 });
-    const limited = aPlan({ checks: minScore(60), rateLimits: [{ id: 1, limitMax: 10, windowSeconds: 60 }] });
-    const { service, rateLimiter } = setup({ plans: [limited], verifiers: [verisoul] });
-
-    const res = await service.verify(aRequester(), anInput({ tokens }));
-
-    expect(res.decision).toBe('VALID');
-    expect(res.providers[0]).toMatchObject({ status: 'SKIPPED', skipReason: 'NO_TOKEN' });
+    const { complete, rateLimiter } = setup({ plans: [limited], verifiers: [verisoul] });
+    expect(await complete(tokens)).toMatchObject({ decision: 'VALID', providers: [{ status: 'SKIPPED', skipReason: 'NO_TOKEN' }] });
     expect(verisoul.calls).toHaveLength(0);
     expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
   });
 
   it('skips a provider whose keys this requester does not have, without spending quota', async () => {
     const verisoul = new FakeVerifier('verisoul', { score: 10 });
-    const limited = aPlan({ checks: minScore(60), rateLimits: [{ id: 1, limitMax: 10, windowSeconds: 60 }] });
-    const { service, rateLimiter } = setup({ plans: [limited], verifiers: [verisoul], noKeysFor: 'verisoul' });
-
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res.decision).toBe('VALID');
-    expect(res.providers[0]).toMatchObject({ status: 'SKIPPED', skipReason: 'NO_CREDENTIALS' });
+    const { complete, rateLimiter } = setup({ plans: [limited], verifiers: [verisoul], noKeysFor: 'verisoul' });
+    expect(await complete()).toMatchObject({ decision: 'VALID', providers: [{ status: 'SKIPPED', skipReason: 'NO_CREDENTIALS' }] });
     expect(verisoul.calls).toHaveLength(0);
     expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
   });
 
   it('skips a rate-limited provider without calling it', async () => {
     const verisoul = new FakeVerifier('verisoul', { score: 10 });
-    const limited = aPlan({ checks: minScore(60), rateLimits: [{ id: 1, limitMax: 10, windowSeconds: 60 }] });
-    const { service } = setup({ plans: [limited], verifiers: [verisoul], rateLimitAllows: false });
-
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res.decision).toBe('VALID');
-    expect(res.providers[0]).toMatchObject({ status: 'SKIPPED', skipReason: 'RATE_LIMITED' });
+    const { complete } = setup({ plans: [limited], verifiers: [verisoul], rateLimitAllows: false });
+    expect(await complete()).toMatchObject({ decision: 'VALID', providers: [{ status: 'SKIPPED', skipReason: 'RATE_LIMITED' }] });
     expect(verisoul.calls).toHaveLength(0);
   });
 
   it('does not consult the rate limiter for providers without a limit', async () => {
-    const { service, rateLimiter } = setup({ plans: [aPlan()], verifiers: [new FakeVerifier('verisoul')] });
-
-    await service.verify(aRequester(), anInput());
-
+    const { complete, rateLimiter } = setup({ plans: [aPlan()], verifiers: [new FakeVerifier('verisoul')] });
+    await complete();
     expect(rateLimiter.tryConsume).not.toHaveBeenCalled();
   });
 
-  it.each([{ createFails: true }, { completeFails: true }])('still returns the decision when saving fails: %o', async (failure) => {
-    const { service } = setup({
-      plans: [aPlan({ checks: minScore(60) })],
-      verifiers: [new FakeVerifier('verisoul', { score: 52 })],
-      ...failure,
-    });
-
-    const res = await service.verify(aRequester(), anInput());
-
-    expect(res.decision).toBe('INVALID');
+  it('fails when the result cannot be saved, so the browser is not told COMPLETED', async () => {
+    const { complete, repo } = setup({ plans: [aPlan()], verifiers: [new FakeVerifier('verisoul')] });
+    repo.complete.mockRejectedValue(new Error('db down'));
+    await expect(complete()).rejects.toThrow('db down');
   });
 
   it('calls providers in parallel', async () => {
-    const { service } = setup({
+    const { complete } = setup({
       plans: [aPlan({ code: 'verisoul' }), aPlan({ code: 'research_defender', mode: 'SHADOW' })],
       verifiers: [new FakeVerifier('verisoul', {}, 100), new FakeVerifier('research_defender', {}, 100)],
     });
-
     const started = Date.now();
-    await service.verify(aRequester(), anInput());
-
+    await complete();
     expect(Date.now() - started).toBeLessThan(180);
   });
 
-  it('returns providers in policy order regardless of which were skipped', async () => {
-    const { service } = setup({
+  it('keeps providers in policy order regardless of which were skipped', async () => {
+    const { complete } = setup({
       plans: [aPlan({ code: 'research_defender' }), aPlan({ code: 'verisoul', mode: 'SHADOW' })],
       verifiers: [new FakeVerifier('research_defender'), new FakeVerifier('verisoul')],
     });
-
-    const res = await service.verify(aRequester(), anInput({ tokens: { verisoul: { sessionId: 's' } } }));
-
-    expect(res.providers.map((p) => p.provider)).toEqual(['research_defender', 'verisoul']);
+    const { providers } = await complete({ verisoul: { sessionId: 's' } });
+    expect(providers.map((p) => p.provider)).toEqual(['research_defender', 'verisoul']);
   });
 });

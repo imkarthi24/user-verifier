@@ -11,7 +11,7 @@ export interface VerisoulRequest {
   session_id: string;
   account: {
     id: string;
-    group: string;
+    group?: string;
     metadata: Record<string, string>;
   };
 }

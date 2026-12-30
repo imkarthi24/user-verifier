@@ -49,7 +49,7 @@ export class VerificationRepository {
       [toJson(client), publicId, now],
     );
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT v.id, v.status, v.market, v.input, r.id AS requester_id, r.code, r.flow, r.allowed_origins
+      `SELECT v.id, v.status, v.market, v.input, r.id AS requester_id, r.code, r.flow
          FROM verification_requests v
          JOIN requesters r ON r.id = v.requester_id
         WHERE v.public_id = ?`,
@@ -60,7 +60,7 @@ export class VerificationRepository {
     if (update.affectedRows === 0) return row.status === 'PENDING' ? 'EXPIRED' : 'ALREADY_USED';
     return {
       id: String(row.id),
-      requester: { id: row.requester_id, code: row.code, flow: row.flow, allowedOrigins: row.allowed_origins ?? [] },
+      requester: { id: row.requester_id, code: row.code, flow: row.flow },
       input: { ...row.input, market: row.market },
     };
   }

@@ -48,7 +48,7 @@ describe('ConfigRepository', () => {
     const hash = 'a'.repeat(64);
 
     it('returns the key with its requester, correctly typed', async () => {
-      const requesterId = await requester({ allowed_origins: '["https://a.example"]', is_active: false });
+      const requesterId = await requester({ is_active: false });
       const expires = new Date('2030-01-02T03:04:05.678Z');
       const id = await insert('requester_api_keys', {
         requester_id: requesterId, key_prefix: 'aaaaaaaa', key_hash: hash, expires_at: expires,
@@ -56,7 +56,7 @@ describe('ConfigRepository', () => {
 
       expect(await repo.findApiKey(hash)).toEqual({
         key: { id, isActive: true, expiresAt: expires, lastUsedAt: null },
-        requester: { id: requesterId, code: 'IT_REQ', flow: 'SURVEY', allowedOrigins: ['https://a.example'], isActive: false },
+        requester: { id: requesterId, code: 'IT_REQ', flow: 'SURVEY', isActive: false },
       });
     });
 
@@ -81,7 +81,7 @@ describe('ConfigRepository', () => {
   it('findRequesterByCode', async () => {
     const id = await requester({ flow: 'REGISTRATION' });
     expect(await repo.findRequesterByCode('IT_REQ')).toEqual({
-      id, code: 'IT_REQ', flow: 'REGISTRATION', allowedOrigins: [], isActive: true,
+      id, code: 'IT_REQ', flow: 'REGISTRATION', isActive: true,
     });
     expect(await repo.findRequesterByCode('IT_NOPE')).toBeNull();
   });
@@ -142,7 +142,7 @@ describe('ConfigRepository', () => {
     });
     const policy = new PolicyService({ repo, checks: defaultChecks, cache: new TtlCache(30_000, systemClock), log: silentLogger });
 
-    const resolved = await policy.resolve({ id: requesterId, code: 'IT_REQ', flow: 'SURVEY', allowedOrigins: [] }, 'QX');
+    const resolved = await policy.resolve({ id: requesterId, code: 'IT_REQ', flow: 'SURVEY' }, 'QX');
 
     expect(resolved.plans).toMatchObject([
       { code: 'it_p', mode: 'ENFORCE', checks: [{ type: 'SCORE', params: { direction: 'AT_LEAST', cap: 75 } }] },

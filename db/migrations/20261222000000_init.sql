@@ -51,7 +51,6 @@ CREATE TABLE requesters (
   name             VARCHAR(100) NOT NULL,
   description      TEXT         NULL,
   flow             ENUM('SURVEY','REGISTRATION') NOT NULL COMMENT 'What this requester verifies; one flow per requester',
-  allowed_origins  JSON         NULL COMMENT 'CORS origins for /client/config',
   is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
   created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   created_by       INT UNSIGNED NULL,

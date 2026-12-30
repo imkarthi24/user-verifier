@@ -71,7 +71,7 @@ flowchart LR
   "dfpScore": 29, "expectedCountry": "US", "geoLock": true
 }
 ```
-We check the key (**401**), validate the body and the market (**400**), save the row as `PENDING` (valid ~5 min) and return `{ verificationId, expiresAt, sdkUrl }`.
+We check the key (**401**), validate the body and the market (**400**; which fields are required depends on the requester's flow), save the row as `PENDING` (valid ~5 min) and return `{ verificationId, expiresAt, sdkUrl }`.
 
 **2. The page** includes `<script src="{sdkUrl}">` and calls `UserVerifier.run({ verificationId, onDone })`. The script (cached at Front Door per requester and market) loads the vendor SDKs, collects their tokens and calls `POST /v1/verify { verificationId, tokens }`. It always calls `onDone()` once, even on errors.
 
@@ -79,13 +79,13 @@ We check the key (**401**), validate the body and the market (**400**), save the
 
 | # | Step | Class | Can fail the request? |
 |---|---|---|---|
-| 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Check the page's `Origin`. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409 / 403** (no vendor is called) |
+| 1 | Claim the id: it must be `PENDING` and unexpired; it is marked `PROCESSING` so it works only once. Take the visitor's IP from `X-Azure-ClientIP`. | `VerificationService`, `VerificationRepository` | Yes: **404 / 409** (no vendor is called) |
 | 2 | Work out each provider's mode for this requester and market: the market's row wins over the `ZZ` row; no row means OFF. A market we don't have uses the `ZZ` rows. Each row brings its own checks. Cached 30 s. | `PolicyService` | No |
 | 3 | Gate each ENFORCE / SHADOW provider: no token → `SKIPPED / NO_TOKEN`; this requester has no usable keys for the vendor → `SKIPPED / NO_CREDENTIALS`; over its rate limit → `SKIPPED / RATE_LIMITED` | `VerificationService`, `VendorCredentials`, `RateLimiter` | No |
 | 4 | Call the remaining providers **in parallel**, server to server. Each call has a timeout, a retry and a circuit breaker; an open breaker gives `SKIPPED / CIRCUIT_OPEN`. | `Orchestrator`, `BaseVerifier`, adapters | No: adapters never throw |
 | 5 | For each provider with status `OK`, run its checks. Any failing check makes that provider `INVALID`. A provider that isn't `OK` is `VALID` (fail-open). | `DecisionEngine`, checks | No |
 | 6 | **Final decision: `INVALID` if any ENFORCE provider is `INVALID`**, else `VALID`. | `DecisionEngine` | No |
-| 7 | Save the decision, every provider result and the raw vendor responses in one transaction; status `COMPLETED`. Reply `{ status: "COMPLETED" }`, **without the decision**. | `VerificationRepository` | No |
+| 7 | Save the decision, every provider result and the raw vendor responses in one transaction; status `COMPLETED`. Reply `{ status: "COMPLETED" }`, **without the decision**. | `VerificationRepository` | Yes: **500** if it can't be saved; the caller then finds no result and lets the visitor through |
 
 **4. The caller's server** calls `GET /v1/verifications/:id` (API key):
 
@@ -202,7 +202,7 @@ The service runs end to end and saves its results. Phases and tasks share one nu
 | 1 | Skeleton: types, wiring, pipeline with fakes, routes, database | 1 | Done |
 | 2 | Core logic that needs no vendor | 2a checks · 2b calling a vendor safely · 2c config, policy, auth | Done |
 | 3 | Real vendors and storage | 3a Verisoul · 3b RD · 3c rate limiter, storage | 3c done; RD still to be confirmed |
-| 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | Designed, waiting for review |
+| 4 | The new verification flow ([CLIENT-SDK.md](CLIENT-SDK.md)) | 4a server endpoints · 4b browser script · 4c config, seed | 4a done |
 | 5 | Live on Azure, tested end to end | 5a Azure setup · 5b end-to-end tests · 5c ops scripts, runbook | |
 | 6 | Rollout: callers log our decision, compare, then act on it; rotate the RD keys | 6 | |
 | 7 | Admin UI for all configuration (until then: `db/seed.sql` and scripts) | 7a foundation · 7b requesters, API keys · 7c providers, limits · 7d countries, policies, checks | Can run alongside 3–6 |

@@ -59,7 +59,7 @@ describe('VerificationRepository', () => {
 
   it('claim returns the saved input and requester, and stores the browser details', async () => {
     const { publicId, claim } = await claimed();
-    expect(claim).toMatchObject({ requester: { id: requesterId, code: 'IT_VR', flow: 'SURVEY', allowedOrigins: [] } });
+    expect(claim).toMatchObject({ requester: { id: requesterId, code: 'IT_VR', flow: 'SURVEY' } });
     expect(claim.input).toEqual(input);
     const [row] = await rows('SELECT status, market, input, client FROM verification_requests WHERE public_id = ?', publicId);
     const { market, ...rest } = input;

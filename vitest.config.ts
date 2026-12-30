@@ -12,6 +12,7 @@ export default defineConfig({
     exclude: ['tests/integration/**', 'node_modules/**'],
     env: {
       DATABASE_URL: 'mysql://unit-tests-do-not-connect@127.0.0.1:1/none',
+      PUBLIC_BASE_URL: 'https://verify.example.test',
       LOG_LEVEL: 'silent',
     },
   },

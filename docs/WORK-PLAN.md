@@ -15,7 +15,7 @@ What has been built, what is left, and in what order.
 
 Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIENT-SDK.md) (the verification flow) · [CLASS-ARCHITECTURE.md](CLASS-ARCHITECTURE.md) (class contracts) · [DB-SCHEMA.md](DB-SCHEMA.md) (tables) · [PENDING-DECISIONS.md](PENDING-DECISIONS.md) (open questions)
 
-> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so is 3c: verifications are rate limited and saved. 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. Phase 4 is next.
+> **Where we are (2026-12-30):** Phases 1 and 2 are done, and so are 3c (rate limiter, storage) and 4a (server endpoints). 3a and 3b are written; Verisoul is confirmed with a real sandbox session, **Research Defender is not confirmed yet**. 4b (`sdk.js` and the browser script) is next.
 
 ---
 
@@ -26,7 +26,7 @@ Related: [README.md](README.md) (how the service works) · [CLIENT-SDK.md](CLIEN
 | **1** | Skeleton: types, wiring, pipeline with fake providers, routes, database | 1 | — | **Done** | — |
 | **2** | Core logic that needs no vendor | 2a Checks · 2b Calling a vendor safely · 2c Config, policy and auth | Phase 1 | **Done** | 3 days |
 | **3** | Real vendors and real storage | 3a Verisoul adapter · 3b RD adapter · 3c Rate limiter and storage | 2b (for 3a, 3b), 2c (for 3c), sandbox access (for 3a, 3b) | **Next** | 2–3 days |
-| **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | Designed | 2–3 days |
+| **4** | The new verification flow | 4a Server endpoints · 4b Browser script and loaders · 4c Config and seed | Phase 3 | 4a done | 2–3 days |
 | **5** | Live on Azure, tested end to end | 5a Azure setup · 5b End-to-end tests · 5c Ops scripts and runbook | Phase 4 | | 2 days |
 | **6** | Callers switched over | 6 Rollout | Phase 5 | | after staging |
 | **7** | Admin UI for all configuration | 7a Foundation · 7b Requesters and API keys · 7c Providers, rate limits · 7d Countries, policies, checks | 2c; 5a to go live | | not sized yet |
@@ -177,45 +177,43 @@ This is the most important test suite in the project: a wrong check either block
 **Goal:** a caller's server creates a verification, the page runs our script, the script calls `/v1/verify`, and the caller's server reads the decision.
 **Needs first:** Phase 3. Design: [CLIENT-SDK.md](CLIENT-SDK.md); class changes: [CLASS-ARCHITECTURE.md §10](CLASS-ARCHITECTURE.md#10-planned-changes-for-the-new-verification-flow). Tasks 4a and 4b can be built at the same time; 4c is small and goes with either.
 
-### 4a: Server endpoints
+### 4a: Server endpoints (done)
 
 **Build:**
 - `POST /v1/verifications` (API key): validate, save as PENDING, return `verificationId`, `expiresAt`, `sdkUrl` → `VerificationService.create()`.
-- `POST /v1/verify` (and `OPTIONS`): claim the id once, check the page's origin, read the visitor's IP from `X-Azure-ClientIP`, run the pipeline, save → `VerificationService.complete()`.
+- `POST /v1/verify` (and `OPTIONS`): claim the id once, read the visitor's IP from `X-Azure-ClientIP`, run the pipeline, save → `VerificationService.complete()`.
 - `GET /v1/verifications/:id`: `status`, `completedAt` and `EXPIRED` are done (3c).
-- `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService`.
-- Request schemas: split today's body into `VerificationInput` and `VerifyRequest`. Required fields depend on the requester's flow; a missing one is a 400, so callers notice it while testing:
+- Request schemas: `CallerInput` and `VerifyRequest`. Required fields depend on the requester's flow; a missing one is a 400, so callers notice it while testing:
   - **Survey:** `market`, `projectId`, `panelistId`, `uniqueId`. A missing `dfpScore` is logged as a warning, because RD's score check is then skipped.
   - **Registration:** `market`, `uniqueId`. The Verisoul adapter then uses `uniqueId` as the account id.
 
-**Files:** `src/app/api/v1/verifications/route.ts`, `src/app/api/v1/verify/route.ts`, `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/verification-service.ts`, `application/sdk-script-service.ts`, `application/schemas.ts`, `domain/types.ts`
+**Files:** `src/app/api/v1/verifications/route.ts`, `src/app/api/v1/verify/route.ts`, `application/verification-service.ts`, `application/http.ts`, `application/schemas.ts`, `domain/types.ts`
 
 **Done when:**
 - A verification id works once: a second `/v1/verify` gets 409; an expired or unknown id gets 404, without any vendor call.
-- A wrong `Origin` on `/v1/verify` gets 403.
 - The browser never receives the decision; `GET /v1/verifications/:id` returns it only to the requester that created it.
-- `sdk.js` contains only the providers the policy enables, no secrets, and is valid JavaScript even for an unknown requester or market.
 
-### 4b: Browser script and loaders
+### 4b: `sdk.js` and the browser script
 
 **Build:**
+- `GET /v1/sdk.js`: the script built from policy, cached per requester and market, with `ETag` and `Cache-Control: public, max-age=60` → `SdkScriptService` ([CLASS-ARCHITECTURE.md §10.2](CLASS-ARCHITECTURE.md#102-application-layer)).
 - The browser runtime: `UserVerifier.run({ verificationId, onDone })`; runs the provider loaders in parallel with time limits; posts the tokens to `/v1/verify`; calls `onDone` exactly once.
 - A local test page that acts as a caller: create → page → `onDone` → read the result.
 
-**Files:** `src/server/sdk/` (runtime source), a test page (e.g. `tests/manual/`)
+**Files:** `src/app/api/v1/sdk/route.ts` (+ rewrite in `next.config.ts`), `application/sdk-script-service.ts`, `src/server/sdk/` (runtime source), a test page (e.g. `tests/manual/`)
 
 **Done when:**
+- `sdk.js` contains only the providers the policy enables, no secrets, and is valid JavaScript even for an unknown requester or market.
 - `onDone` fires exactly once on success, when a vendor SDK is blocked, when `/v1/verify` fails, and on timeout (checked on the test page).
 
 ### 4c: Config and seed
 
 **Build:**
-- Env variables `PUBLIC_BASE_URL` and `VERIFICATION_TTL_SECONDS`.
 - Seed changes for the first release ([DB-SCHEMA.md §8](DB-SCHEMA.md)): no RD country check, no registration requesters.
 
-**Files:** `config/env.ts`, `.env.example`, `db/seed.sql`
+**Files:** `db/seed.sql`
 
-**Done when:** the app starts with the new variables, and the seeded rules match [CLIENT-SDK.md §9](CLIENT-SDK.md#9-rules-for-the-first-release).
+**Done when:** the seeded rules match [CLIENT-SDK.md §9](CLIENT-SDK.md#9-rules-for-the-first-release).
 
 ---
 
@@ -311,7 +309,7 @@ A provider added later always starts in **SHADOW** and moves to ENFORCE only aft
 ### 7b: Requesters and API keys
 
 **Build:**
-- List, add, edit and deactivate requesters: code, name, description, flow, allowed origins.
+- List, add, edit and deactivate requesters: code, name, description, flow.
 - **Adding a requester** also creates its first API key and its default (`ZZ`) policies. A provider with no policy row is OFF, so without them nothing would be verified.
 - **API keys:** list (prefix, created, expires, last used), create, revoke, and **cycle**. Cycling creates a new key and sets the old one to expire after a chosen overlap (e.g. 7 days), so the caller can switch without downtime. For a leaked key, the overlap can be zero.
 - Keys are generated the same way as in `scripts/create-api-key.mjs`.

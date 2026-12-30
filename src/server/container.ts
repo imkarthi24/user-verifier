@@ -61,7 +61,7 @@ export function buildContainer(): Container {
   // New provider: add its register(...) line here. Nothing else in this file changes.
 
   // --- each requester's vendor keys
-  const { KEY_VAULT_URL, NODE_ENV } = getEnv();
+  const { KEY_VAULT_URL, NODE_ENV, PUBLIC_BASE_URL } = getEnv();
   if (!KEY_VAULT_URL && NODE_ENV === 'production') {
     log.warn({}, 'KEY_VAULT_URL is not set: reading vendor keys from VENDOR_* variables');
   }
@@ -83,6 +83,7 @@ export function buildContainer(): Container {
     engine: new DecisionEngine(checks),
     repo: new VerificationRepository(pool),
     ids: ulidGenerator,
+    publicBaseUrl: PUBLIC_BASE_URL,
     clock,
     log,
   });

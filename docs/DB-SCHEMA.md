@@ -130,7 +130,6 @@ A calling system. **One requester = one flow**: TPSWEB and MDFLSS are SURVEY; TP
 | name | VARCHAR(100) | N | |
 | description | TEXT | Y | |
 | flow | ENUM('SURVEY','REGISTRATION') | N | What this requester verifies. Its policies' checks are written for this flow |
-| allowed_origins | JSON | Y | Page origins allowed to call `POST /v1/verify` from the browser (CORS), e.g. `["https://survey.example.com"]` |
 | is_active | BOOLEAN | N | default TRUE. FALSE = all its keys are rejected |
 | audit columns | | | |
 
@@ -443,6 +442,5 @@ Until the first shared or production database exists, schema changes are made in
 |---|---|
 | COUNTRY check removed from the RD policies | Geo lock stays in TPS and MDFL for now |
 | Registration requesters | `TPS_REG`, `MDFL_REG` and their policies removed (or all OFF) |
-| `allowed_origins` | Filled with the callers' real page origins |
 
 `VERDICT` params gain `requireAllAllowedFlags` (true = Fake passes only if **every** allowed flag is raised and no other flag is, as TPS and MDFL do today).

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { envSecretStore, getProviderConfig, resetEnvCache } from './env';
+import { envSecretStore, getEnv, getProviderConfig, resetEnvCache } from './env';
 
 const verisoul = {
   VERISOUL_API_URL: 'https://api.example.test', VERISOUL_SDK_HOST: 'sandbox.js.verisoul.ai',
@@ -12,6 +12,18 @@ function load(vars: Record<string, string>) {
   resetEnvCache();
   return getProviderConfig();
 }
+
+it('PUBLIC_BASE_URL is required, and loses a trailing slash', () => {
+  vi.stubEnv('DATABASE_URL', 'mysql://x');
+  vi.stubEnv('PUBLIC_BASE_URL', 'https://verify.example.test/');
+  resetEnvCache();
+  expect(getEnv().PUBLIC_BASE_URL).toBe('https://verify.example.test');
+  vi.stubEnv('PUBLIC_BASE_URL', undefined);
+  resetEnvCache();
+  expect(() => getEnv()).toThrow('PUBLIC_BASE_URL');
+  vi.unstubAllEnvs();
+  resetEnvCache();
+});
 
 describe('provider env config', () => {
   beforeEach(resetEnvCache);

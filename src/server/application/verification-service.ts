@@ -5,18 +5,21 @@ import { skippedResult } from '../domain/verifier/results';
 import type { VendorCredentials } from '../domain/verifier/vendor-credentials';
 import type { RateLimiter } from '../domain/ratelimit/rate-limiter';
 import type {
+  CallerInput,
+  ClaimedVerification,
+  ClientInfo,
+  CreatedVerification,
   Credentials,
-  DecisionOutcome,
   ProviderExecution,
   ProviderPlan,
   Requester,
-  VerificationInput,
   VerificationRecord,
-  VerificationResponse,
   VerifyContext,
+  VerifyRequest,
 } from '../domain/types';
 import type { VerificationRepository } from '../repositories/verification-repository';
 import type { Clock } from '../shared/clock';
+import { ConflictError, NotFoundError } from '../shared/errors';
 import type { IdGenerator } from '../shared/id-generator';
 import type { Logger } from '../logging/logger';
 
@@ -28,6 +31,7 @@ export interface VerificationServiceDeps {
   engine: Pick<DecisionEngine, 'decide'>;
   repo: Pick<VerificationRepository, 'create' | 'claim' | 'complete' | 'findByPublicId'>;
   ids: IdGenerator;
+  publicBaseUrl: string;
   clock: Clock;
   log: Logger;
 }
@@ -36,85 +40,92 @@ export interface VerificationServiceDeps {
 const TTL_MS = 5 * 60_000;
 
 /**
- * Runs one verification, step by step. Spec: docs/CLASS-ARCHITECTURE.md §4.2.
+ * One verification: create() for the caller's server, complete() for the visitor's browser, getById() for the
+ * caller's server again. Spec: docs/CLASS-ARCHITECTURE.md §4.2.
  * Never fails because of a provider: provider problems become SKIPPED / ERROR / TIMEOUT results (fail-open).
  */
 export class VerificationService {
   constructor(private readonly deps: VerificationServiceDeps) {}
 
-  async verify(requester: Requester, input: VerificationInput): Promise<VerificationResponse> {
-    const { clock, ids } = this.deps;
-    const startedMs = clock.nowMs();
-    const createdAt = clock.now();
+  /** Any error here means that this visitor can't be verified; the caller then lets them through. */
+  async create(requester: Requester, input: CallerInput): Promise<CreatedVerification> {
+    const { clock, ids, policy, repo, publicBaseUrl } = this.deps;
     const publicId = ids.ulid();
     const log = this.deps.log.child({ verificationId: publicId, requester: requester.code, market: input.market });
 
-    // 1. Which providers run here, and how
+    await policy.resolve(requester, input.market); // refuses a deactivated market now, not when the page is open
+    if (requester.flow === 'SURVEY' && input.dfpScore === undefined) {
+      log.warn({}, 'no dfpScore: score checks without a cap of their own are skipped');
+    }
+
+    const createdAt = clock.now();
+    const expiresAt = new Date(createdAt.getTime() + TTL_MS);
+    await repo.create({ publicId, requesterId: requester.id, input, createdAt, expiresAt });
+
+    const query = new URLSearchParams({ requester: requester.code, market: input.market });
+    return { verificationId: publicId, expiresAt: expiresAt.toISOString(), sdkUrl: `${publicBaseUrl}/v1/sdk.js?${query}` };
+  }
+
+  /**
+   * Runs the checks and saves the result. Returns nothing: the browser must not learn the decision.
+   * If the result can't be saved this throws, and the caller, finding no result, lets the visitor through.
+   */
+  async complete(request: VerifyRequest, client: Omit<ClientInfo, 'retryCount'>): Promise<void> {
+    const { clock } = this.deps;
+    const startedMs = clock.nowMs();
+
+    // 1. Use up the id. From here on nobody else can use it.
+    const { id, requester, input } = await this.claim(request, client);
+    const publicId = request.verificationId;
+    const log = this.deps.log.child({ verificationId: publicId, requester: requester.code, market: input.market });
+
+    // 2. Which providers run here, and how
     const policy = await this.deps.policy.resolve(requester, input.market);
 
-    // 2. Save it as PENDING and claim it. Two separate requests once 4a splits this method.
-    const rowId = await this.open(publicId, requester, input, createdAt, log);
-
     // 3. Gate: which providers to call, which to skip
-    const { skipped, callable, credentials } = await this.fetchPlans(policy.plans, requester, input.tokens, log);
+    const { skipped, callable, credentials } = await this.fetchPlans(policy.plans, requester, request.tokens, log);
 
     // 4. Call the rest in parallel
     const called = await this.deps.orchestrator.run(callable, (plan) => ({
-      ...contextFor(plan, publicId, input),
+      ...contextFor(input),
+      publicId,
+      clientData: request.tokens[plan.code],
+      ip: client.ip,
+      userAgent: client.userAgent,
       requesterCode: requester.code,
       credentials: credentials.get(plan.code)!,
     }));
 
-    // 5. Decide (keep policy order so responses are stable)
+    // 5. Decide (keep policy order so results are stable)
     const order = new Map(policy.plans.map((p, i) => [p.code, i]));
     const executions = [...called, ...skipped].sort((a, b) => order.get(a.plan.code)! - order.get(b.plan.code)!);
-
     const outcome = this.deps.engine.decide(executions, {
       dfpScore: input.dfpScore,
       expectedCountry: input.expectedCountry,
       geoLock: input.geoLock,
     });
     const latencyMs = clock.nowMs() - startedMs;
-
-    // 6. Save the result. A DB failure must not block the respondent: log it and still answer.
-    if (rowId) {
-      try {
-        await this.deps.repo.complete(rowId, { outcome, policySnapshot: policy.snapshot, latencyMs, completedAt: clock.now() });
-      } catch (err) {
-        log.error({ err }, 'failed to save the result; returning the decision anyway');
-      }
-    }
-
     log.info(
       { decision: outcome.decision, reasons: outcome.reasons, latencyMs, providers: outcome.providers.map((p) => `${p.plan.code}:${p.result.status}`) },
       'verification decided',
     );
-    return toResponse(publicId, outcome);
+
+    // 6. Save the result
+    await this.deps.repo.complete(id, { outcome, policySnapshot: policy.snapshot, latencyMs, completedAt: clock.now() });
   }
 
   async getById(publicId: string, requester: Requester): Promise<VerificationRecord | null> {
     return this.deps.repo.findByPublicId(publicId, requester.id, this.deps.clock.now());
   }
 
-  /** The claimed row's id, or undefined when it can't be saved: the verification then runs without a record. */
-  private async open(
-    publicId: string,
-    requester: Requester,
-    { tokens: _tokens, ip, userAgent, retryCount, ...callerInput }: VerificationInput,
-    createdAt: Date,
-    log: Logger,
-  ): Promise<string | undefined> {
-    const { repo, clock } = this.deps;
-    try {
-      const expiresAt = new Date(createdAt.getTime() + TTL_MS);
-      await repo.create({ publicId, requesterId: requester.id, input: callerInput, createdAt, expiresAt });
-      const claim = await repo.claim(publicId, { ip, userAgent, retryCount }, clock.now());
-      if (typeof claim === 'string') throw new Error(`A new verification could not be claimed: ${claim}`);
-      return claim.id;
-    } catch (err) {
-      log.error({ err }, 'failed to save the verification; continuing without a record');
-      return undefined;
-    }
+  private async claim(
+    { verificationId, clientRetryCount }: VerifyRequest,
+    client: Omit<ClientInfo, 'retryCount'>,
+  ): Promise<ClaimedVerification> {
+    const claim = await this.deps.repo.claim(verificationId, { ...client, retryCount: clientRetryCount }, this.deps.clock.now());
+    if (claim === 'ALREADY_USED') throw new ConflictError('This verification was already used');
+    if (typeof claim === 'string') throw new NotFoundError('Verification not found or expired');
+    return claim;
   }
 
   /**
@@ -125,7 +136,7 @@ export class VerificationService {
   private async fetchPlans(
     plans: ProviderPlan[],
     requester: Requester,
-    tokens: VerificationInput['tokens'],
+    tokens: VerifyRequest['tokens'],
     log: Logger,
   ): Promise<{ skipped: ProviderExecution[]; callable: ProviderPlan[]; credentials: Map<string, Credentials> }> {
     const skipped: ProviderExecution[] = [];
@@ -160,41 +171,8 @@ export class VerificationService {
   }
 }
 
-function contextFor(
-  plan: ProviderPlan,
-  publicId: string,
-  input: VerificationInput,
-): Omit<VerifyContext, 'requesterCode' | 'credentials'> {
-  return {
-    publicId,
-    clientData: input.tokens[plan.code],
-    ip: input.ip,
-    userAgent: input.userAgent,
-    expectedCountry: input.expectedCountry,
-    projectId: input.projectId,
-    campaignId: input.campaignId,
-    panelistId: input.panelistId,
-    sampleId: input.sampleId,
-    uniqueId: input.uniqueId,
-  };
-}
-
-function toResponse(publicId: string, outcome: DecisionOutcome): VerificationResponse {
-  return {
-    verificationId: publicId,
-    decision: outcome.decision,
-    reasons: outcome.reasons,
-    country: outcome.resolvedCountry ?? null,
-    providers: outcome.providers.map((p) => ({
-      provider: p.plan.code,
-      mode: p.plan.mode,
-      policyVersion: p.plan.policyVersion,
-      status: p.result.status,
-      skipReason: p.result.skipReason ?? null,
-      decision: p.decision,
-      score: p.result.score ?? null,
-      country: p.result.country ?? null,
-      reasons: p.reasons,
-    })),
-  };
+/** The caller's fields that vendors need. */
+function contextFor(input: CallerInput): Partial<VerifyContext> {
+  const { expectedCountry, projectId, campaignId, panelistId, sampleId, uniqueId } = input;
+  return { expectedCountry, projectId, campaignId, panelistId, sampleId, uniqueId };
 }

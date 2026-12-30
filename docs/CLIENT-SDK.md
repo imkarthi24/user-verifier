@@ -65,7 +65,7 @@ Step by step:
 |---|---|---|---|
 | `POST /v1/verifications` | Caller server | Our API key (`Authorization: Bearer …`) | No |
 | `GET /v1/sdk.js?requester=&market=` | Browser (`<script>`) | None (public) | **Yes**, keyed on `requester` + `market` only |
-| `POST /v1/verify` | Our script in the browser | A `PENDING` `verificationId` (one use) + CORS origin check | No |
+| `POST /v1/verify` | Our script in the browser | A `PENDING` `verificationId` (one use) | No |
 | `GET /v1/verifications/:id` | Caller server | Our API key; a requester sees only its own | **No** (must be excluded explicitly) |
 | `GET /health` | App Service health check | None | No |
 
@@ -97,7 +97,9 @@ Response `201`:
 }
 ```
 
-Errors: `401` bad key, `400` invalid body or deactivated market. On any error the caller shows the page without verification and treats the respondent as VALID.
+**Required:** `market`, `projectId`, `panelistId` and `uniqueId` for a survey requester; `market` and `uniqueId` for a registration requester. The rest is optional, but without `dfpScore` RD's score check is skipped (we log a warning).
+
+Errors: `401` bad key, `400` invalid body or deactivated market, `500` if we can't save it. On any error the caller shows the page without verification and treats the respondent as VALID.
 
 ### 3.2 `GET /v1/sdk.js?requester=TPSWEB&market=US`
 
@@ -121,8 +123,9 @@ Request:
 }
 ```
 
-- Body limit about 8 KB; at most one entry per provider; each value at most 2 KB.
-- CORS: the request's `Origin` must be in the requester's `allowed_origins` (the requester comes from the verification row). `OPTIONS` preflight is handled.
+- Body limit 8 KB (`413`); at most one entry per provider; each value at most 4096 characters.
+- CORS: any page may call it. An address list would add little (outside a browser the address is easily faked) and could silently leave visitors unchecked when an address is missing from it. The one-use id is the protection. `OPTIONS` preflight is handled.
+- If the result can't be saved: `500`. The caller then finds no `COMPLETED` result and treats the respondent as VALID.
 - Single use: `UPDATE verification_requests SET status = 'PROCESSING' … WHERE public_id = ? AND status = 'PENDING' AND expires_at > NOW()`. Zero rows changed → `404` (unknown or expired) or `409` (already used). Junk ids never reach a vendor.
 - Waits for the vendors (bounded by each provider's timeout and retries), saves, then returns `200 { "status": "COMPLETED" }`.
 - A vendor failure is never an error response: the provider is recorded as `ERROR` / `TIMEOUT` / `SKIPPED` and counts as VALID (fail-open).
@@ -291,7 +294,7 @@ Match today's behaviour exactly, so SHADOW comparisons are like-for-like (see [R
 
 ## 10. Integration checklist for a calling app
 
-1. Store our API key in Key Vault / app settings; give us the server's outbound IPs (for the optional WAF rule) and the page origins (for `allowed_origins`).
+1. Store our API key in Key Vault / app settings; give us the server's outbound IPs (for the optional WAF rule).
 2. In the validation page's **server code**: `POST /v1/verifications` → put `verificationId` and `sdkUrl` in the page. On error, skip verification (VALID).
 3. In the page: the snippet in §6.1, posting back on `onDone()` or after the safety-net timeout.
 4. On postback, in **server code**: `GET /v1/verifications/:id` → `COMPLETED` → use `decision` (and `country` for geo lock); anything else → VALID.

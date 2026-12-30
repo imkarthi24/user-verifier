@@ -78,7 +78,7 @@ The design assumes callers treat **anything other than `COMPLETED`** (`PENDING`,
 | Question | Ask | Blocks |
 |---|---|---|
 | Can TPS and MDFL make one server call (`POST /v1/verifications`) before showing the validation page? | TPS / MDFL teams | Phase 6 |
-| Callers' page origins (for `allowed_origins`) and server outbound IPs (for the optional WAF rule) | TPS / MDFL teams | Task 5a |
+| Callers' server outbound IPs (for the optional WAF rule) | TPS / MDFL teams | Task 5a |
 | Do RD v3 search responses include `country_code` (needed for geo lock)? RD documents it for v4 only. (Answered by RD's docs: a token works **once**.) | RD (or staging) | Finishing 3b |
 | Does Verisoul bill per browser session or per server-side lookup? Can a project be restricted to domains? (Answered by their docs: a session can be scored for 48 hours.) | Verisoul | Phase 6 |
 | Front Door tier (Premium is needed for WAF bot rules) | Azure / ops | Task 5a |

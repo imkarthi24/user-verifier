@@ -1,6 +1,7 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { getRootLogger } from '../logging/pino-logger';
-import { isApiError, isNotImplementedError, ValidationError } from '../shared/errors';
+import { isApiError, isNotImplementedError, PayloadTooLargeError, ValidationError } from '../shared/errors';
 
 /**
  * Framework-agnostic HTTP helpers (standard Request/Response only, no Next.js imports).
@@ -44,13 +45,56 @@ function errorJson(status: number, code: string, message: string, details?: unkn
   return Response.json({ error: { code, message, ...(details === undefined ? {} : { details }) } }, { status });
 }
 
-/** Parses the JSON body or throws a 400. */
+/**
+ * Lets any website's page call the route from the browser. That is safe for /v1/verify: it uses no cookies
+ * or API key, needs a one-use verification id, and never returns the decision.
+ */
+export function withCors<C>(handler: Handler<C>): Handler<C> {
+  return async (req, ctx) => {
+    const res = await handler(req, ctx);
+    res.headers.set('Access-Control-Allow-Origin', '*');
+    return res;
+  };
+}
+
+/** The browser's question before a cross-site POST with a JSON body. */
+export function preflightResponse(): Response {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'POST',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Max-Age': '86400',
+    },
+  });
+}
+
+const MAX_BODY_BYTES = 8 * 1024;
+
+/** Parses the JSON body, or throws a 400, or a 413 as soon as it is over 8 KB. */
 export async function readJson(req: Request): Promise<unknown> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of req.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) throw new PayloadTooLargeError(`Body must be at most ${MAX_BODY_BYTES} bytes`);
+    chunks.push(chunk);
+  }
   try {
-    return await req.json();
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw new ValidationError('Body must be valid JSON');
   }
+}
+
+/** Front Door sets X-Azure-ClientIP. Trusted because the App Service only accepts our Front Door's traffic. */
+export function clientInfo(req: Request): { ip?: string; userAgent?: string } {
+  const ip = req.headers.get('x-azure-clientip')?.trim();
+  return {
+    ip: ip && isIP(ip) ? ip : undefined,
+    userAgent: req.headers.get('user-agent')?.slice(0, 512), // long ones are legitimate: shorten, don't refuse
+  };
 }
 
 /** "Bearer abc" → "abc"; anything else → null. */

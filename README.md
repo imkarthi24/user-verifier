@@ -58,7 +58,7 @@ Lint enforces the architecture rules: nothing in `src/server` imports `next`; on
 
 ## What's done and what's open
 
-Phases 1 and 2 and the rate limiter and storage (3c) are done: `POST /v1/verify` runs the whole pipeline and saves the result, and `GET /v1/verifications/:id` returns it. Research Defender still has to be confirmed with real responses. Next is the new verification flow (Phase 4).
+Phases 1 and 2, the rate limiter and storage (3c) and the server endpoints (4a) are done. A caller's server creates a verification (`POST /v1/verifications`), the browser completes it (`POST /v1/verify`), and the caller's server reads the result (`GET /v1/verifications/:id`). Research Defender still has to be confirmed with real responses. Next is `sdk.js`, the browser script (4b).
 
 The phases still to build, and when each one is finished, are in [docs/WORK-PLAN.md](docs/WORK-PLAN.md).
 

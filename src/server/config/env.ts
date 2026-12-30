@@ -12,6 +12,9 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
+  // Where browsers reach this service (the Front Door host). Used to build sdkUrl.
+  PUBLIC_BASE_URL: z.url({ protocol: /^https?$/ }).transform((url) => url.replace(/\/+$/, '')),
+
   // Where the vendor keys are. Not set = local development: they are read from VENDOR_* variables.
   KEY_VAULT_URL: z.url({ protocol: /^https$/ }).optional(),
 
