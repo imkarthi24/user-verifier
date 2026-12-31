@@ -288,7 +288,7 @@ Until a screen exists, its configuration is whatever `db/seed.sql` puts in the t
 - **App Service:** deploy the standalone build; at least 2 instances; Always On; health check on `/health`; ARR affinity off; **accept traffic only from our Front Door** (service tag + `X-Azure-FDID` check).
 - **Front Door:** `/v1/sdk.js` cached on `requester` + `market` only; everything else not cached, `/admin` included; `/admin` reachable only from the office or VPN addresses, if we have fixed ones; WAF rate limits on `/v1/verify` and `/v1/sdk.js`; optional IP allow-list for the server-to-server endpoints.
 - **Key Vault** for staging and production: a managed identity on the App Service with the role *Key Vault Secrets Officer* (the admin UI writes vendor keys), `KEY_VAULT_URL` in the app settings, and one secret per vendor and requester ([DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration)).
-- **MySQL** for staging and production (e.g. Azure Database for MySQL).
+- **MySQL** for staging and production (e.g. Azure Database for MySQL). The app only connects over TLS with a valid certificate; run dbmate with `?tls=true` at the end of its `DATABASE_URL`.
 
 **Done when:** `/health` is green on staging, vendor keys are read from Key Vault there and can be replaced in the admin UI, and requests that don't come through our Front Door are refused.
 

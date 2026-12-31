@@ -13,7 +13,7 @@ Read these first, in this order:
 
 ## Run it locally
 
-Prerequisites: Node 22+, Docker.
+Prerequisites: Node 22.18+, Docker.
 
 ```bash
 npm install

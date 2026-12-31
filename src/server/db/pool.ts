@@ -1,5 +1,6 @@
 import mysql from 'mysql2/promise';
 import { getEnv } from '../config/env';
+import { connectionSecurity } from './connection-security';
 
 /**
  * One mysql2 pool for the whole process. Plain SQL, no ORM.
@@ -14,6 +15,7 @@ export function getPool(): mysql.Pool {
   // globalThis keeps one pool across Next.js dev hot reloads.
   g.__vsPool ??= mysql.createPool({
     uri: getEnv().DATABASE_URL,
+    ...connectionSecurity(getEnv().DATABASE_URL),
     connectionLimit: 10,
     timezone: 'Z', // all DATETIMEs are UTC
     supportBigNumbers: true,

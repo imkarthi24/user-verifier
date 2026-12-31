@@ -432,6 +432,7 @@ import mysql from 'mysql2/promise';
 
 export const pool: mysql.Pool = (globalThis as any).__pool ??= mysql.createPool({
   uri: env.DATABASE_URL,
+  ...connectionSecurity(env.DATABASE_URL),   // any host but this machine: TLS, certificate checked
   connectionLimit: 10,
   timezone: 'Z',               // all DATETIMEs are UTC
   supportBigNumbers: true,
@@ -586,7 +587,7 @@ src/
 │  │     ├─ decision-engine.ts
 │  │     └─ checks/  check.ts (Check, CheckMap) · default-checks.ts · score-check.ts · country-check.ts · duplicate-check.ts · verdict-check.ts
 │  ├─ repositories/  config-repository.ts · verification-repository.ts · mysql-rate-limiter.ts   (ALL SQL)
-│  ├─ db/            pool.ts
+│  ├─ db/            pool.ts · connection-security.ts
 │  ├─ clients/       http-client.ts · secret-store.ts · key-vault-secret-store.ts
 │  ├─ config/        env.ts
 │  ├─ logging/       logger.ts · pino-logger.ts
