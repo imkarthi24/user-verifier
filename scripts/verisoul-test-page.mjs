@@ -1,7 +1,7 @@
 // Checks the Verisoul adapter with a real browser session:  npm run verisoul:test-page [-- MDFLSS]
 // Serves one page on this machine. It runs our browser loader to get a session id, then scores the
 // session with our adapter and the keys in .env. The response is saved as a test sample in
-// __fixtures__/, with everything that could identify a person or device replaced. An existing sample is
+// tests/fixtures/verisoul/, with everything that could identify a person or device replaced. An existing sample is
 // kept, because tests use it: delete the file first to replace it.
 import console from 'node:console';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { redactSample } from './redact-sample.mjs';
 
 const requesterCode = process.argv[2] ?? 'TPSWEB';
 const port = Number(process.env.TEST_PAGE_PORT ?? 3200);
-const fixtures = 'src/server/domain/providers/verisoul/__fixtures__';
+const fixtures = 'tests/fixtures/verisoul';
 process.loadEnvFile();
 
 const vite = await createViteServer({

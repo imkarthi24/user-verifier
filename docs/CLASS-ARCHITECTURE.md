@@ -343,7 +343,7 @@ get(providerCode: string, requesterCode: string): Promise<Credentials | null>   
 Reads one requester's keys at one vendor from a `SecretStore`: `KeyVaultSecretStore`, or `.env` when `KEY_VAULT_URL` is not set. It checks them with the adapter's `credentialsSchema` and caches them. Names, caching and failure rules: [DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration). It never logs a value.
 
 #### Adapters: `providers/verisoul/verisoul-verifier.ts`, `providers/research-defender/research-defender-verifier.ts`
-Each adapter only implements `callApi`, `mapResponse` and `browserLoader`, declares its `credentialsSchema`, reads shared settings from `providerConfig.<code>` (env) and the requester's keys from `ctx.credentials`. Each folder has `types.ts` (the vendor's request and response types), `__fixtures__/` (real sandbox responses) and a test.
+Each adapter only implements `callApi`, `mapResponse` and `browserLoader`, declares its `credentialsSchema`, reads shared settings from `providerConfig.<code>` (env) and the requester's keys from `ctx.credentials`. Each folder has `types.ts` (the vendor's request and response types) and a test. Sample vendor responses are in `tests/fixtures/<code>/`.
 
 | Field | Verisoul | Research Defender |
 |---|---|---|
@@ -579,8 +579,8 @@ src/
 │  │  │  ├─ verifier.ts · verifier-registry.ts · base-verifier.ts
 │  │  │  └─ circuit-breaker.ts · vendor-credentials.ts · with-timeout.ts · failures.ts · results.ts
 │  │  ├─ providers/                           one folder per vendor, nothing else
-│  │  │  ├─ verisoul/            verisoul-verifier.ts · types.ts · __fixtures__/ · verisoul-verifier.test.ts
-│  │  │  ├─ research-defender/   research-defender-verifier.ts · types.ts · __fixtures__/ · *.test.ts
+│  │  │  ├─ verisoul/            verisoul-verifier.ts · types.ts · verisoul-verifier.test.ts
+│  │  │  ├─ research-defender/   research-defender-verifier.ts · types.ts · *.test.ts
 │  │  │  └─ fake/fake-verifier.ts            configurable result/latency, for tests + local dev
 │  │  └─ decision/
 │  │     ├─ decision-engine.ts
@@ -597,7 +597,7 @@ src/
 ├─ instrumentation.ts
 db/migrations/ (dbmate) · db/seed.sql
 ```
-Unit tests sit next to the file they test. Integration tests (real MySQL) live in `tests/integration/`.
+Unit tests sit next to the file they test. Integration tests (real MySQL) live in `tests/integration/`, sample vendor responses in `tests/fixtures/`.
 
 **Naming.** Files and folders are kebab-case: one file per class, named after it (`ScoreCheck` → `score-check.ts`, its test `score-check.test.ts`). Next.js names such as `route.ts` and `[id]/` are allowed. `eslint-plugin-check-file` enforces this in `eslint.config.mjs`.
 
@@ -605,7 +605,7 @@ Unit tests sit next to the file they test. Integration tests (real MySQL) live i
 
 ## 7. Adding a provider (the extensibility test)
 
-1. Create `providers/<code>/<Name>verifier.ts extends BaseVerifier`, implementing `callApi`, `mapResponse` and `browserLoader`. Add fixtures and a test.
+1. Create `providers/<code>/<Name>verifier.ts extends BaseVerifier`, implementing `callApi`, `mapResponse` and `browserLoader`. Add a test, with sample responses in `tests/fixtures/<code>/`.
 2. Add its shared settings to `env.ts` and `.env.example`, and each requester's keys to Key Vault (`vendor-<code>-<requester>`).
 3. Add one `registry.register(...)` line in `container.ts`.
 4. SQL: insert a `providers` row, optionally `provider_rate_limits`, and `policies` rows with their checks in **SHADOW** mode.

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '@/server/db/pool';
-import realSession from '@/server/domain/providers/verisoul/__fixtures__/sandbox-real.json';
+import realSession from '../fixtures/verisoul/sandbox-real.json';
 import { cleanUp, insertRequester, insertRow } from './test-rows';
 
 /**

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { redactSample } from '../scripts/redact-sample.mjs';
-import sample from '../src/server/domain/providers/verisoul/__fixtures__/documented-real.json';
+import sample from './fixtures/verisoul/documented-real.json';
 
 it('keeps what the adapter maps and replaces everything that could identify someone', () => {
   const safe = redactSample(sample);

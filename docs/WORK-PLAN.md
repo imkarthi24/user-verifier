@@ -127,7 +127,7 @@ This is the most important test suite in the project: a wrong check either block
 
 **Still to do, once `.env` has real sandbox credentials (`VENDOR_*`, one line per vendor and requester):**
 - **Verisoul:** a real session with decision `Real` maps correctly (`sandbox-real.json`). Still needed: a real `Fake` response, e.g. through a VPN. `npm run verisoul:test-page` scores a real browser session and saves the response as a sample.
-- **RD:** replace the documented sample in `__fixtures__/` with a real response, and fix the mapping if it differs.
+- **RD:** replace the documented sample in `tests/fixtures/` with a real response, and fix the mapping if it differs.
 - Run both browser loaders on a real page (with 4b).
 - Confirm that RD's v3 search returns `country_code`.
 - **Before 2027-03-31:** move Verisoul to its v1 API ([decision 10](PENDING-DECISIONS.md#10-which-verisoul-api-decided)).
@@ -135,7 +135,7 @@ This is the most important test suite in the project: a wrong check either block
 **Build, for each vendor:**
 - `callApi` and `mapResponse`. The browser's token data arrives as `ctx.clientData`.
 - `browser-loader.ts`: the vendor's browser code (load the SDK, get a token). See [CLIENT-SDK.md §6.3](CLIENT-SDK.md#63-provider-loaders).
-- `types.ts` with the vendor's request and response types; real sandbox responses saved in `__fixtures__/`.
+- `types.ts` with the vendor's request and response types; real sandbox responses saved in `tests/fixtures/`.
 - The vendor's shared settings in `config/env.ts`; each requester's keys through `VendorCredentials`, from Azure Key Vault or `.env` ([DB-SCHEMA.md §3.B](DB-SCHEMA.md#b-configuration)).
 
 **Vendor calls** (details in [RD-VERISOUL-REFERENCE.md](RD-VERISOUL-REFERENCE.md)):

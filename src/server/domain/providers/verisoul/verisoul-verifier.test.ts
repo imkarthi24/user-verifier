@@ -3,9 +3,9 @@ import { adapterDeps, runLoader } from '../../../testing/adapter-setup';
 import { VerdictCheck } from '../../decision/checks/verdict-check';
 import type { VerifyContext } from '../../types';
 // From Verisoul's API reference (personal fields removed).
-import documented from './__fixtures__/documented-real.json';
+import documented from '../../../../../tests/fixtures/verisoul/documented-real.json';
 // From the sandbox, saved by `npm run verisoul:test-page` (personal fields replaced).
-import sandboxReal from './__fixtures__/sandbox-real.json';
+import sandboxReal from '../../../../../tests/fixtures/verisoul/sandbox-real.json';
 import { VerisoulVerifier } from './verisoul-verifier';
 
 const config = { apiUrl: 'https://api.example.test/', sdkHost: 'sdk.example.test' };

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adapterDeps, runLoader } from '../../../testing/adapter-setup';
 import type { VerifyContext } from '../../types';
 // From RD's API reference (v4 search; v3 has no full sample). Replace with real staging responses.
-import documented from './__fixtures__/documented-duplicate.json';
+import documented from '../../../../../tests/fixtures/research-defender/documented-duplicate.json';
 import { ResearchDefenderVerifier } from './research-defender-verifier';
 
 const config = { env: 'staging' as const };
