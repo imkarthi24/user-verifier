@@ -2,7 +2,7 @@ import { assertOk } from '../../../clients/http-client';
 import type { VerisoulConfig } from '../../../config/env';
 import type { Credentials, NormalizedResult, VerifyContext } from '../../types';
 import { type ApiCallResult, BaseVerifier, type BaseVerifierDeps, type MappedFields } from '../../verifier/base-verifier';
-import { normalizeCountry } from '../../verifier/normalize';
+import { normalizeCountry } from '../../verifier/helpers';
 import type { BrowserLoader } from '../../verifier/verifier';
 import { VERISOUL_LOADER } from './browser-loader';
 import { VerisoulCredentialsSchema, type VerisoulRequest, VerisoulResponseSchema } from './types';

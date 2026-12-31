@@ -1,5 +1,5 @@
 import type { Logger } from '../../logging/logger';
-import { errorResult } from '../verifier/results';
+import { errorResult } from '../verifier/helpers';
 import type { VerifierRegistry } from '../verifier/verifier-registry';
 import type { ProviderExecution, ProviderPlan, VerifyContext } from '../types';
 

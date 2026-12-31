@@ -577,7 +577,7 @@ src/
 │  │  ├─ orchestrator/orchestrator.ts
 │  │  ├─ verifier/                            shared by every provider
 │  │  │  ├─ verifier.ts · verifier-registry.ts · base-verifier.ts
-│  │  │  └─ circuit-breaker.ts · vendor-credentials.ts · with-timeout.ts · failures.ts · results.ts
+│  │  │  └─ circuit-breaker.ts · vendor-credentials.ts · helpers.ts
 │  │  ├─ providers/                           one folder per vendor, nothing else
 │  │  │  ├─ verisoul/            verisoul-verifier.ts · types.ts · verisoul-verifier.test.ts
 │  │  │  ├─ research-defender/   research-defender-verifier.ts · types.ts · *.test.ts

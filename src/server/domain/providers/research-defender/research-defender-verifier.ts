@@ -2,7 +2,7 @@ import { assertOk, type HttpResponse } from '../../../clients/http-client';
 import type { ResearchDefenderConfig } from '../../../config/env';
 import type { Credentials, VerifyContext } from '../../types';
 import { type ApiCallResult, BaseVerifier, type BaseVerifierDeps, type MappedFields } from '../../verifier/base-verifier';
-import { normalizeCountry } from '../../verifier/normalize';
+import { normalizeCountry } from '../../verifier/helpers';
 import type { BrowserLoader } from '../../verifier/verifier';
 import { RESEARCH_DEFENDER_LOADER } from './browser-loader';
 import { ResearchDefenderCredentialsSchema, ResearchDefenderResponseSchema } from './types';

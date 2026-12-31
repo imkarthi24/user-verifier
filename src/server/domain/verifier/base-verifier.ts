@@ -4,10 +4,8 @@ import type { Logger } from '../../logging/logger';
 import type { z } from 'zod';
 import type { Credentials, NormalizedResult, VerifyContext } from '../types';
 import type { CircuitBreakers } from './circuit-breaker';
-import { describeError, isVendorFailure, ProviderTimeoutError } from './failures';
-import { errorResult, skippedResult } from './results';
+import { describeError, errorResult, isVendorFailure, ProviderTimeoutError, skippedResult, withTimeout } from './helpers';
 import type { BrowserLoader, Verifier, VerifyOptions } from './verifier';
-import { withTimeout } from './with-timeout';
 
 const RETRY_DELAY_MS = 300;
 

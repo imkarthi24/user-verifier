@@ -2,7 +2,7 @@ import type { SecretStore } from '../../clients/secret-store';
 import type { Logger } from '../../logging/logger';
 import type { Clock } from '../../shared/clock';
 import type { Credentials } from '../types';
-import { describeError } from './failures';
+import { describeError } from './helpers';
 import type { VerifierRegistry } from './verifier-registry';
 
 const FRESH_MS = 5 * 60_000; // a changed key is picked up within this time

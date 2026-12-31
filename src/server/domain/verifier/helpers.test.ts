@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { normalizeCountry } from './normalize';
+import { normalizeCountry } from './helpers';
 
 it.each([
   ['IN', 'IN'],
